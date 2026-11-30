@@ -52,3 +52,15 @@ I have not run the full project test suite against a complete checkout, and I ha
 | **Total** | **13** | |
 
 The Sunday figure is the remaining estimated effort allocation, not a claim that every planned check was completed. The competition was part of the reason the day was broken up and some follow-up work remains.
+
+
+## A note after wrapping up the weekend
+
+Looking back, I think the useful part of this change is that the monitor can now show a little more about *why* a decision might be uncertain, instead of making the confidence number do all the explaining. The entropy value gives another angle on the result, but it is only useful when the model actually returns a complete set of probabilities. I kept that limitation visible rather than filling in a number just to make the screen look complete.
+
+The work is now pushed to `feat/judge-entropy-telemetry`, and I opened a draft pull request against `main` so the changes can be looked over before they are merged. I left `main` alone. The journal is part of the same branch, which keeps the development notes alongside the code they describe.
+
+I did get the main implementation and the focused tests written up, but I don't want to call the whole thing finished yet. The full existing test suite still needs to be run against a complete checkout, and the migration and monitor need a proper check on the Raspberry Pi. Sunday was split up by the BizTech competition, so I had less uninterrupted time for those final checks than I would have liked.
+
+For the next session, the sensible order is to run the new telemetry tests and the existing regression tests, review the UI in both languages, then try the database upgrade and live monitor on the Pi. After that, the pull request will be in a much better place for review.
+
