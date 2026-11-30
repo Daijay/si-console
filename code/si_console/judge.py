@@ -212,6 +212,7 @@ def ask(backend: str, instructions: str, options: dict, state, *, pane: str = ""
     fn, slot, provider, model = _BACKENDS[backend]
     started = time.monotonic()
     usage: dict = {}
+    decision: Decision | None = None
     error = ""
     try:
         decision, usage = fn(instructions, options, state, min_confidence)
@@ -220,12 +221,20 @@ def ask(backend: str, instructions: str, options: dict, state, *, pane: str = ""
         error = "NO_RESPONSE" if exc.no_response else "REJECTED"
         raise
     finally:
+        metrics = (
+            telemetry.probability_metrics(decision.probabilities)
+            if decision is not None else None
+        )
         telemetry.record(
             kind="judge", pane=pane, slot=slot, provider=provider(), model=model(),
             route_reason=purpose,
             input_tokens=int(usage.get("input_tokens", 0) or 0),
             output_tokens=int(usage.get("output_tokens", 0) or 0),
             latency_ms=int((time.monotonic() - started) * 1000),
+            judge_confidence=decision.confidence if decision is not None else None,
+            judge_entropy_bits=metrics["entropy_bits"] if metrics else None,
+            judge_entropy_norm=metrics["entropy_norm"] if metrics else None,
+            judge_probability_count=metrics["probability_count"] if metrics else None,
             ok=not error, error_code=error,
         )
 
