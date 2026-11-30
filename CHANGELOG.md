@@ -10,6 +10,12 @@ Dated log of decisions and revisions. Newest first.
 - New `code/tests/test_gpio_layer.py` (8 tests), including 100 presses with no double execution and the real kill loop. 275 tests pass (was 267).
 - Not done: bench check with `python -m si_console.gpio_test`, ULN2003 at 3.3 V, resistor and Vf measurement. Code is ready; hardware is not verified.
 
+## 2026-11-29, Shannon entropy for judge decisions (Jayden)
+- `telemetry.sqlite` gains `judge_entropy_bits`, `judge_entropy_norm` and `judge_probability_count`, alongside the confidence column. `telemetry.probability_metrics()` computes normalized Shannon entropy from the decision model's returned option probabilities and refuses incomplete or invalid distributions. The migration now adds every missing column in one pass, so an old Pi database keeps its rows.
+- `judge.ask()` records the metrics. `ui_snapshot._judge()` now shows nothing when the newest judge call failed, instead of falling back to an older score, and validates that the score is in 0..1.
+- The monitor shows choice uncertainty in EN and ZH, with a separate "unavailable" line when a backend returns no probability map. Diagnostic only: entropy does not affect routing, GUARD or approval.
+- 2026-11-30 reconciliation: `dashboard/mockups/js/strings.js` was regenerated from `strings.json`. It had not been regenerated in the entropy commit, so the static pages would have painted the raw id `ui_p_judge_entropy` instead of the sentence. 292 tests pass.
+
 ## 2026-11-29, telemetry completeness (Step 6)
 - Added a `confidence` column to telemetry, with a lazy `ALTER TABLE` migration on connect so an existing Pi database keeps its rows. `judge.ask()` now records the decision model's self-reported confidence at the single choke point every backend goes through.
 - `ui_snapshot` returns `judge{score, tier}` from the newest judge row instead of `null`. `faults.models` now comes from the newest model call plus `state.json`'s `last_error`; a single old failure does not leave the screen stuck, and a later success clears it.
