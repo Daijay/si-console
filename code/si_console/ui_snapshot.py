@@ -111,8 +111,11 @@ def _approval(request: dict, task, state: dict) -> dict | None:
     }
 
 
-def _cost() -> dict:
-    rows = telemetry.rows(limit=200)
+def _telemetry_rows() -> list[dict]:
+    return telemetry.rows(limit=200)
+
+
+def _cost(rows: list[dict]) -> dict:
     today = dt.date.today().isoformat()
     todays = [r for r in rows if str(r.get("ts", "")).startswith(today)]
     return {
@@ -120,6 +123,32 @@ def _cost() -> dict:
         "cap": config.DEEPSEEK_DAILY_CAP_USD,
         "calls": len(todays),
     }
+
+
+def _judge(rows: list[dict]) -> dict | None:
+    """Newest judge row with a score. The score is the model's own
+    claim, not a measured accuracy; the screen shows it as a claim."""
+    for row in rows:
+        if row.get("kind") == "judge" and row.get("confidence") is not None:
+            try:
+                return {
+                    "score": round(float(row["confidence"]), 4),
+                    "tier": str(row.get("slot", "")),
+                }
+            except (TypeError, ValueError):
+                continue
+    return None
+
+
+def _models_fault(rows: list[dict], last_error: str) -> bool:
+    """True when the most recent model call failed or a model error is
+    recorded in state.json. A single old failure must not leave the
+    screen stuck: only the newest row decides."""
+    if "API" in last_error or "MODEL" in last_error:
+        return True
+    for row in rows:
+        return row.get("ok") == 0
+    return False
 
 
 def build(store: StateStore | None = None, request: dict | None = None) -> dict:
@@ -156,11 +185,15 @@ def build(store: StateStore | None = None, request: dict | None = None) -> dict:
                 "blocked": "ui_w_blocked",
                 "done": "ui_w_done",
             }.get(task.status, "ui_w_ready")
-        cost = _cost()
+        rows = _telemetry_rows()
+        cost = _cost(rows)
         faults = {
-            "net": False,       # no network check yet
-            "mic": False,       # no mic check yet
-            "models": "API" in last_error or "MODEL" in last_error,
+            # No mic or network probe exists in this build yet. Keep
+            # them false rather than invent a fault; the event log is
+            # where a real failure will be recorded when wired.
+            "net": False,
+            "mic": False,
+            "models": _models_fault(rows, last_error),
             "vault": "VAULT" in last_error,
             "cost_cap": cost["usd"] >= cost["cap"],
         }
@@ -181,7 +214,7 @@ def build(store: StateStore | None = None, request: dict | None = None) -> dict:
                 if task is not None and task.risk_reason else None
             ),
             "cost": cost,
-            "judge": None,   # confidence not stored in telemetry yet
+            "judge": _judge(rows),
             "faults": faults,
             "said": "",      # STT not wired yet
             "current_task_id": task.id if task else "",

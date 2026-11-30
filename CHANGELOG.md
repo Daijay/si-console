@@ -2,6 +2,20 @@
 
 Dated log of decisions and revisions. Newest first.
 
+## 2026-11-30, GPIO layer (Step 4)
+- New `gpio_layer.py`: the only module that touches pins. Buttons call the existing `bridge.on_green_press`, `on_red_press` and `on_kill`; LEDs render from `state.json`; kill is polled at 100 ms with 0.02 s debounce, not edge triggered. One press is one call, with a re-entrancy guard on top of gpiozero debounce.
+- Gated by `SI_GPIO_ENABLED=1`, off by default, so a laptop or the mockup server never touches GPIO. `gpiozero` is imported lazily; a FakeGPIO backend makes the whole layer testable on Windows.
+- PTT records an edge to `state.json` for the STT step; the language toggle flips `config.LANG` and the snapshot. Kill overrides all LEDs: status off, red button LED on, green approval LED off.
+- Pin numbers remain only in `gpio_map.py`. No approval, reject or kill policy was moved into the GPIO layer.
+- New `code/tests/test_gpio_layer.py` (8 tests), including 100 presses with no double execution and the real kill loop. 275 tests pass (was 267).
+- Not done: bench check with `python -m si_console.gpio_test`, ULN2003 at 3.3 V, resistor and Vf measurement. Code is ready; hardware is not verified.
+
+## 2026-11-29, telemetry completeness (Step 6)
+- Added a `confidence` column to telemetry, with a lazy `ALTER TABLE` migration on connect so an existing Pi database keeps its rows. `judge.ask()` now records the decision model's self-reported confidence at the single choke point every backend goes through.
+- `ui_snapshot` returns `judge{score, tier}` from the newest judge row instead of `null`. `faults.models` now comes from the newest model call plus `state.json`'s `last_error`; a single old failure does not leave the screen stuck, and a later success clears it.
+- `faults.net` and `faults.mic` remain false: no probe exists yet, and inventing a fault is worse than admitting none. `faults.cost_cap` and `cost` are computed from real telemetry rows.
+- New `code/tests/test_telemetry_completeness.py` (6 tests), including migration of a pre-column database. 267 tests pass (was 261).
+
 ## 2026-11-28, live UI bridge (Step 3, software only)
 - `GET /api/ui/state` serves the documented snapshot from real `state.json`, the vault, `approval_request.json` and telemetry. Loopback only, no token, no rate limit, read only. No approve, reject or kill endpoint was added.
 - Static mount `/ui/` serves the existing mockup pages; `/` opens the mini screen. `js/live.js` maps the live snapshot into the fixture shape and polls once a second. Three missed polls show api-down; a malformed snapshot shows offline, never a stale screen.

@@ -186,10 +186,11 @@ There is deliberately **no** approve, reject or kill endpoint. Screens are read 
 
 ### Behaviour the screens depend on
 
-- No GPIO layer calls `on_green_press`, `on_red_press` or `on_kill`, and nothing drives the LEDs, push to talk or the language toggle.
+- 2026-11-30: `gpio_layer.py` calls `on_green_press`, `on_red_press` and `on_kill`, drives the six LEDs from `state.json`, records PTT edges and flips `config.LANG`. Gated by `SI_GPIO_ENABLED=1`; off by default so the mockup server never touches pins. Logic is tested with FakeGPIO; bench and electrical checks need the Pi.
 - 2026-11-28: the coordinator writes `approval_request.json` and waits; the bridge polls it and arms the green button. Screens still need to render `approval.command`.
 - 2026-11-28: the 120 s expiry is decided. The bridge blocks the task with `HUMAN_TIMEOUT`, runs nothing and never revives it.
 - 2026-11-28: `GET /api/ui/state` and the static `/ui/` mount are live, loopback only, no token. `js/live.js` maps the snapshot into the existing fixture shape; a bad snapshot shows api-down. The exact approval command is rendered verbatim (escaped) on both screens. No approve/reject/kill endpoint exists.
+- 2026-11-29: `judge{score, tier}` is live. `judge.ask()` records its self-reported confidence to telemetry; `ui_snapshot` reads the newest judge row. `faults.models` is driven by the newest model call plus `last_error`, not a hardcoded false. `faults.net` and `faults.mic` remain false until those probes exist.
 - Risk tiers do not exist. Proposed: high = changes the portfolio, medium = writes a file or runs a command.
 - The mapping of code roles to LEDs is not written in code. Assumed: coordinator = COORD, signal = AGENT 1, execution = AGENT 2, risk = GUARD.
 - The daily cost cap is configured but not enforced.

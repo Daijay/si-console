@@ -213,8 +213,12 @@ def ask(backend: str, instructions: str, options: dict, state, *, pane: str = ""
     started = time.monotonic()
     usage: dict = {}
     error = ""
+    confidence: float | None = None
     try:
         decision, usage = fn(instructions, options, state, min_confidence)
+        # Self-reported by the decision model, not a measured accuracy.
+        # Stored so the screen can show what the model claimed.
+        confidence = decision.confidence
         return decision
     except JudgeError as exc:
         error = "NO_RESPONSE" if exc.no_response else "REJECTED"
@@ -226,7 +230,7 @@ def ask(backend: str, instructions: str, options: dict, state, *, pane: str = ""
             input_tokens=int(usage.get("input_tokens", 0) or 0),
             output_tokens=int(usage.get("output_tokens", 0) or 0),
             latency_ms=int((time.monotonic() - started) * 1000),
-            ok=not error, error_code=error,
+            ok=not error, error_code=error, confidence=confidence,
         )
 
 

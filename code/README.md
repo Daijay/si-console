@@ -73,7 +73,7 @@ python3 -m venv .venv
 On Windows use `.venv\Scripts\python`. `gpiozero` is only needed on the Pi and
 `python-pptx` only for slides.
 
-Last run 2026-11-28 on Windows: 261 passed.
+Last run 2026-11-30 on Windows: 275 passed.
 
 ## Refresh the replay prices
 
@@ -98,4 +98,6 @@ those files.
 5. `bash ~/si-console/code/deploy/install_pi.sh --enable` starts the services
    (refuses if the smoke check fails).
 Run the smoke check again in Shenzhen before the booth opens.
+
+
 

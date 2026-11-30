@@ -92,6 +92,12 @@ DEEPSEEK_TIMEOUT_SECONDS = int(os.getenv("SI_DEEPSEEK_TIMEOUT_SECONDS", "30"))
 ZHIPU_SEARCH_ENGINE = os.getenv("ZHIPU_SEARCH_ENGINE", "").strip() or "search_std"
 ZHIPU_SEARCH_TIMEOUT_SECONDS = int(os.getenv("SI_ZHIPU_SEARCH_TIMEOUT_SECONDS", "15"))
 
+# --- GPIO ---------------------------------------------------------------
+# Only the Pi runs the GPIO layer. Off by default so a laptop or the
+# mockup server never touches pins. Set SI_GPIO_ENABLED=1 on the Pi
+# after gpio_test has passed on the breadboard.
+GPIO_ENABLED = os.getenv("SI_GPIO_ENABLED", "").strip().lower() in ("1", "true", "yes")
+
 # --- Bridge API ----------------------------------------------------------
 # One token for external agents. A long random string, made at build time.
 # Stored only in .env on the Pi and in Jayden's password manager.

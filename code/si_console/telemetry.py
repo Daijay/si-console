@@ -48,7 +48,8 @@ CREATE TABLE IF NOT EXISTS model_calls (
     latency_ms INTEGER,
     cost_usd REAL,
     ok INTEGER NOT NULL,
-    error_code TEXT
+    error_code TEXT,
+    confidence REAL
 )
 """
 
@@ -65,6 +66,18 @@ def _connect() -> sqlite3.Connection:
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(path), timeout=2)
     conn.execute(_SCHEMA)
+    # The Pi may already have a database from an earlier build. SQLite
+    # cannot add a column inside CREATE TABLE IF NOT EXISTS, so check
+    # and migrate here. A failed migration must never break a call:
+    # _connect callers already swallow errors, and the UI treats a
+    # missing score as "no judge", not as a fault.
+    try:
+        columns = {r[1] for r in conn.execute("PRAGMA table_info(model_calls)")}
+        if "confidence" not in columns:
+            conn.execute("ALTER TABLE model_calls ADD COLUMN confidence REAL")
+            conn.commit()
+    except sqlite3.Error:
+        pass
     return conn
 
 
@@ -82,6 +95,7 @@ def record(
     latency_ms: int = 0,
     ok: bool = True,
     error_code: str = "",
+    confidence: float | None = None,
 ) -> None:
     """Write one row. kind is "chat", "judge" or "route"."""
     try:
@@ -92,7 +106,7 @@ def record(
                 conn.execute(
                     "INSERT INTO model_calls (ts, kind, pane, tier, slot, provider, model,"
                     " route_reason, input_tokens, output_tokens, latency_ms, cost_usd, ok,"
-                    " error_code) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    " error_code, confidence) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (
                         time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                         kind,
@@ -108,6 +122,7 @@ def record(
                         cost,
                         1 if ok else 0,
                         error_code[:80],
+                        float(confidence) if confidence is not None else None,
                     ),
                 )
                 conn.commit()

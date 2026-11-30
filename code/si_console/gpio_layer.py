@@ -1,0 +1,281 @@
+# GPIO runtime. The only module that touches real pins. Every policy
+# decision stays in bridge.py: this layer reads state.json to light
+# LEDs and calls the existing button handlers. It never approves,
+# never rejects, never changes a task itself.
+#
+# gpiozero is imported lazily, so this module imports on a laptop and
+# the whole layer can be tested with FakeGPIO. Use RealGPIO on a Pi.
+# The pin numbers live only in gpio_map.py.
+#
+# Kill switch is NC: LOW normal, HIGH frozen. A broken wire reads
+# HIGH and freezes the console, which is fail safe. Poll at 100 ms,
+# never rely on an edge event alone.
+"""GPIO runtime: buttons to bridge handlers, state.json to LEDs."""
+
+from __future__ import annotations
+
+import logging
+import threading
+import time
+from pathlib import Path
+
+from si_console import bridge, config
+from si_console.gpio_map import (
+    BUTTON_LEDS,
+    DEBOUNCE_SECONDS,
+    GREEN_BUTTON,
+    KILL_DEBOUNCE_SECONDS,
+    KILL_POLL_SECONDS,
+    KILL_SWITCH,
+    LANG_TOGGLE,
+    PTT_BUTTON,
+    RED_BUTTON,
+    STATUS_LEDS,
+)
+from si_console.state_store import StateStore
+
+log = logging.getLogger(__name__)
+
+# Role to LED, from UI_SPEC 7. The mapping is not derivable from code;
+# keep it here as a single explicit table.
+ROLE_LED = {
+    "coordinator": "COORD",
+    "signal": "AGENT 1",
+    "risk": "GUARD",
+    "execution": "AGENT 2",
+}
+STATUS_STATE = {"queued", "working", "done", "blocked"}
+
+
+class FakeGPIO:
+    """In-memory pins for tests. The same interface as the real
+    backend, with no gpiozero and no Pi. Buttons record callbacks;
+    LEDs record their last written value."""
+
+    def __init__(self):
+        self.leds: dict[int, bool] = {}
+        self.buttons: dict[int, object] = {}
+        self.callbacks: dict[int, list] = {}
+
+    def make_led(self, pin: int):
+        self.leds[pin] = False
+        return _FakeLED(self, pin)
+
+    def make_button(self, pin: int, bounce_time: float = 0.0):
+        self.buttons[pin] = {"bounce_time": bounce_time}
+        self.callbacks.setdefault(pin, [])
+        return _FakeButton(self, pin)
+
+    def press(self, pin: int) -> None:
+        """Simulate one physical press. One call = one edge."""
+        for callback in list(self.callbacks.get(pin, [])):
+            callback()
+
+    def is_frozen(self) -> bool:
+        return False
+
+    def set_lang(self, lang: str) -> None:
+        pass
+
+
+class _FakeLED:
+    def __init__(self, owner: FakeGPIO, pin: int):
+        self.owner = owner
+        self.pin = pin
+
+    def on(self) -> None:
+        self.owner.leds[self.pin] = True
+
+    def off(self) -> None:
+        self.owner.leds[self.pin] = False
+
+    def close(self) -> None:
+        pass
+
+
+class _FakeButton:
+    def __init__(self, owner: FakeGPIO, pin: int):
+        self.owner = owner
+        self.pin = pin
+
+    def when_pressed(self, callback) -> None:
+        self.owner.callbacks[self.pin].append(callback)
+
+    def close(self) -> None:
+        pass
+
+
+class RealGPIO:
+    """gpiozero backend. Import only on a Pi: gpiozero does not run
+    on a laptop and fails at import there."""
+
+    def __init__(self):
+        from gpiozero import Button, LED  # noqa: F401 - lazy on purpose
+
+        self._Button = Button
+        self._LED = LED
+        self._kill = None
+
+    def make_led(self, pin: int):
+        return self._LED(pin)
+
+    def make_button(self, pin: int, bounce_time: float = 0.0):
+        return self._Button(pin, bounce_time=bounce_time)
+
+    def is_frozen(self) -> bool:
+        """NC kill: normal LOW, frozen HIGH, broken wire HIGH."""
+        return bool(self._kill and self._kill.is_pressed)
+
+    def set_lang(self, lang: str) -> None:
+        """Language toggle is read on change; switching the spoken
+        and screen language goes through config.LANG at the next
+        snapshot. No GPIO write is needed."""
+        config.LANG = lang
+
+
+class GPIOLayer:
+    """Owns the pins and the two worker threads.
+
+    Buttons call bridge handlers directly. LEDs are rendered from
+    state.json every `render_seconds`. Kill is polled separately at
+    100 ms, because a frozen console must win over everything else.
+    """
+
+    def __init__(
+        self,
+        backend,
+        handlers=None,
+        store: StateStore | None = None,
+        render_seconds: float = 0.1,
+    ):
+        self.gpio = backend
+        self.handlers = handlers or {
+            "green": bridge.on_green_press,
+            "red": bridge.on_red_press,
+        }
+        self.store = store or StateStore()
+        self.render_seconds = render_seconds
+        self._leds: dict[str, object] = {}
+        self._kill_button = None
+        self._threads: list[threading.Thread] = []
+        self._stop = threading.Event()
+
+    def start(self) -> None:
+        self._build_leds()
+        self._bind_buttons()
+        self._start_thread("gpio-kill", self._kill_loop)
+        self._start_thread("gpio-leds", self._render_loop)
+
+    def stop(self) -> None:
+        self._stop.set()
+        for thread in self._threads:
+            thread.join(timeout=2)
+        for led in self._leds.values():
+            led.off()
+
+    def _start_thread(self, name: str, target) -> None:
+        thread = threading.Thread(target=target, name=name, daemon=True)
+        self._threads.append(thread)
+        thread.start()
+
+    def _build_leds(self) -> None:
+        for name, pin in {**STATUS_LEDS, **BUTTON_LEDS}.items():
+            self._leds[name] = self.gpio.make_led(pin)
+
+    def _bind_buttons(self) -> None:
+        green = self.gpio.make_button(GREEN_BUTTON, DEBOUNCE_SECONDS)
+        green.when_pressed(self._on_green)
+        red = self.gpio.make_button(RED_BUTTON, DEBOUNCE_SECONDS)
+        red.when_pressed(self._on_red)
+        self._kill_button = self.gpio.make_button(KILL_SWITCH, KILL_DEBOUNCE_SECONDS)
+        ptt = self.gpio.make_button(PTT_BUTTON, DEBOUNCE_SECONDS)
+        ptt.when_pressed(lambda: self._on_ptt())
+        lang = self.gpio.make_button(LANG_TOGGLE, DEBOUNCE_SECONDS)
+        lang.when_pressed(lambda: self._on_lang())
+
+    def _counted(self, name: str, handler) -> None:
+        """One press, one call. Debounce is in gpiozero; this guard
+        also drops re-entrant calls from a bouncing fake or a second
+        thread, which is how a double execution happens."""
+        if getattr(self, f"_{name}_busy", False):
+            return
+        setattr(self, f"_{name}_busy", True)
+        try:
+            handler()
+        except Exception as exc:  # noqa: BLE001 - a press must not kill the service
+            log.warning("GPIO %s handler failed: %s", name, exc)
+        finally:
+            setattr(self, f"_{name}_busy", False)
+
+    def _on_green(self) -> None:
+        self._counted("green", self.handlers["green"])
+
+    def _on_red(self) -> None:
+        self._counted("red", self.handlers["red"])
+
+    def _on_ptt(self) -> None:
+        """PTT has no audio path yet. Record the edge in state.json;
+        STT is Step 5 and will consume it."""
+        self.store.update(last_ptt_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
+
+    def _on_lang(self) -> None:
+        new = "zh" if config.LANG == "en" else "en"
+        config.LANG = new
+        # The backend hook is for a hardware-side effect only (it does
+        # not exist on the fake). The language itself is owned here.
+        self.gpio.set_lang(new)
+        self.store.update(lang=new)
+
+    def _kill_loop(self) -> None:
+        """NC switch: HIGH means frozen. Poll, do not edge-trigger."""
+        previous = self.gpio.is_frozen()
+        while not self._stop.is_set():
+            frozen = self.gpio.is_frozen()
+            if frozen != previous:
+                try:
+                    result = bridge.on_kill(frozen)
+                    log.info("GPIO kill switch: %s", result.get("status", result))
+                except Exception as exc:  # noqa: BLE001
+                    log.warning("GPIO kill handler failed: %s", exc)
+                previous = frozen
+            self._stop.wait(KILL_POLL_SECONDS)
+
+    def render_leds(self, state: dict | None = None) -> None:
+        """Light LEDs from state.json. Kill pattern overrides all:
+        status LEDs off, and the button LEDs show the frozen state."""
+        state = state if state is not None else self.store.read()
+        frozen = bool(state.get("kill_active") or state.get("resume_required"))
+        wanted: dict[str, bool] = {name: False for name in {**STATUS_LEDS, **BUTTON_LEDS}}
+        if not frozen:
+            role_led = ROLE_LED.get(state.get("current_agent", ""))
+            status = state.get("current_status", "")
+            if role_led and status in STATUS_STATE:
+                wanted[role_led] = True
+            if state.get("approval_pending"):
+                wanted["green button"] = True
+        else:
+            wanted["red button"] = True
+        for name, on in wanted.items():
+            led = self._leds.get(name)
+            if led is None:
+                continue
+            if on:
+                led.on()
+            else:
+                led.off()
+
+    def _render_loop(self) -> None:
+        while not self._stop.is_set():
+            try:
+                self.render_leds()
+            except Exception as exc:  # noqa: BLE001 - render must survive a bad read
+                log.warning("GPIO LED render failed: %s", exc)
+            self._stop.wait(self.render_seconds)
+
+
+def start(backend=None) -> GPIOLayer:
+    """Start the GPIO runtime. Uses RealGPIO unless a backend is
+    given. Called from main() only on a Pi."""
+    layer = GPIOLayer(backend or RealGPIO())
+    layer.start()
+    return layer

@@ -438,7 +438,14 @@ def _start_approval_loop() -> None:
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     _start_approval_loop()
+    gpio_layer = None
+    if config.GPIO_ENABLED:
+        from si_console import gpio_layer as gpio_module
+
+        gpio_layer = gpio_module.start()
     yield
+    if gpio_layer is not None:
+        gpio_layer.stop()
 
 
 # --- FastAPI app ---------------------------------------------------------
