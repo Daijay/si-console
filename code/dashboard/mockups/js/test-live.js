@@ -89,4 +89,28 @@ setImmediate(() => {
   console.log(
     "live adapter OK: command, countdown and layout reached the rendered screen"
   );
+
+  // Second pass: a judge object with entropy must survive the adapter
+  // and render on the monitor. This is the seam between the telemetry
+  // work and the UI work, and no Python test covers the browser side.
+  snapshot.approval = null;
+  snapshot.judge = {
+    score: 0.91, tier: "jev", entropy_norm: 0.42,
+    entropy_bits: 0.5, probability_count: 2,
+  };
+  // Drive the adapter's poll directly: the real timer is a no-op in
+  // this Node context, so call the fetch handler again via a second
+  // load of live.js against the updated snapshot.
+  vm.runInContext(read("live.js"), ctx);
+  setImmediate(() => {
+    const live2 = ctx.window.STATES.live;
+    if (!live2.judge || live2.judge.entropy_norm !== 0.42)
+      fail("judge entropy was lost in the live adapter");
+    vm.runInContext(`UI.start = (render) => { captured2 = render; };`, ctx);
+    vm.runInContext(read("monitor.js"), ctx);
+    const monitorHtml = vm.runInContext(`captured2(window.STATES.live, 0)`, ctx);
+    if (!monitorHtml.includes("Choice uncertainty: 42%"))
+      fail("judge entropy is missing from the rendered monitor");
+    console.log("monitor render OK: judge entropy reached the screen");
+  });
 });

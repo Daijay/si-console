@@ -2,6 +2,13 @@
 
 Dated log of decisions and revisions. Newest first.
 
+## 2026-11-30, full-repo audit fixes
+- Fixed a syntax error in `monitor.js:103` introduced by the entropy commit: the `stats()` template literal was closed early, so the entire monitor page failed to parse and rendered nothing. Found by extending the Node render test to cover the monitor with a judge object.
+- `ui_snapshot` emits `ui_reason_<CODE>` for every task reason, but `strings.json` had only 3 of the 27 valid codes. 24 states would have painted a raw key on the kiosk. Added EN/ZH screen text for all 27 codes and a test that checks every emitted id resolves in both languages.
+- Strengthened `tools/check_ui_ids.py`: it now derives the dynamic reason ids from `vault.REASON_CODES` instead of regexing an f-string prefix, and scans the JS renderers too. It had been passing while 24 ids were missing.
+- Corrected stale README claims: GPIO is connected via `gpio_layer.py` when enabled, and `/ui/` is now served by the bridge.
+- 294 tests pass (was 292). The Node render test now covers both screens.
+
 ## 2026-11-30, GPIO layer (Step 4)
 - New `gpio_layer.py`: the only module that touches pins. Buttons call the existing `bridge.on_green_press`, `on_red_press` and `on_kill`; LEDs render from `state.json`; kill is polled at 100 ms with 0.02 s debounce, not edge triggered. One press is one call, with a re-entrancy guard on top of gpiozero debounce.
 - Gated by `SI_GPIO_ENABLED=1`, off by default, so a laptop or the mockup server never touches GPIO. `gpiozero` is imported lazily; a FakeGPIO backend makes the whole layer testable on Windows.

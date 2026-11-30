@@ -32,8 +32,9 @@ APIs mocked. Nothing here has been run on the Raspberry Pi yet.
 - Bridge (`si_console/bridge.py`): token-protected HTTP API for external
   agents, plus the logic for green, red, kill switch and approval requests.
   It polls `approval_request.json` every 150 ms and owns the 120 s expiry.
-  The GPIO buttons and LEDs are not connected to it yet, and its vault watcher
-  is not started by the service.
+  `gpio_layer.py` connects the buttons and LEDs to it when `SI_GPIO_ENABLED=1`
+  on the Pi; the logic is tested with FakeGPIO but the wiring still needs the
+  bench check. Its vault watcher is not started by the service.
 - Voice intent matcher (`si_console/voice_intents.py`): maps text to a fixed
   English and Chinese vocabulary. It takes text as input and does not listen
   to audio.
@@ -46,8 +47,12 @@ Supporting files:
   maker, web search (`websearch.py`: Zhipu on the GLM key), scheduler, state store, GPIO pin map and a GPIO test
   script for the Pi.
 - `systemd/`: bridge and coordinator service units.
-- `dashboard/`: `strings.json` (prewritten English and Chinese sentences) and
-  `theme.css` (colour tokens). There is no dashboard app yet.
+- `dashboard/`: `strings.json` (prewritten English and Chinese sentences),
+  `theme.css` (colour tokens), and `mockups/` which the bridge serves at `/ui/`.
+  The mini and monitor pages poll `/api/ui/state` through `js/live.js`; the
+  frozen `states/` pages are review fixtures and keep using `fixtures.js`.
+  Regenerate `js/strings.js` and the state pages with
+  `python dashboard/mockups/tools/build.py` after editing strings.
 - `requirements.txt`, `config.yaml.example`, `.env.example`: pinned versions
   and setting names. No secrets belong in this folder.
 
@@ -77,7 +82,7 @@ On Windows use `.venv\Scripts\python`. `gpiozero` is only needed on the Pi and
 `si_console/gpio_test.py` needs a real Pi with the buttons and LEDs wired, so run
 it on the Pi on its own: `python3 -m pytest si_console/gpio_test.py -v`.
 
-Last run 2026-11-30 on Windows: 292 passed.
+Last run 2026-11-30 on Windows: 294 passed.
 
 ## Refresh the replay prices
 
