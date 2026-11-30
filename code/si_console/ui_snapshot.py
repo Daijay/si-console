@@ -126,17 +126,45 @@ def _cost(rows: list[dict]) -> dict:
 
 
 def _judge(rows: list[dict]) -> dict | None:
-    """Newest judge row with a score. The score is the model's own
-    claim, not a measured accuracy; the screen shows it as a claim."""
+    """Newest judge attempt. The score is the model's own claim, not a
+    measured accuracy; the screen shows it as a claim. Entropy (how spread
+    out the options were) is added only when the stored values are valid.
+    If the newest judge call failed, show nothing rather than an old score."""
     for row in rows:
-        if row.get("kind") == "judge" and row.get("confidence") is not None:
+        if row.get("kind") != "judge":
+            continue
+        if not row.get("ok") or row.get("confidence") is None:
+            return None
+        try:
+            score = float(row["confidence"])
+        except (TypeError, ValueError):
+            return None
+        if not 0.0 <= score <= 1.0:
+            return None
+        result = {
+            "score": round(score, 4),
+            "tier": str(row.get("slot", "")),
+        }
+        for source, target in (
+            ("judge_entropy_norm", "entropy_norm"),
+            ("judge_entropy_bits", "entropy_bits"),
+        ):
+            raw = row.get(source)
+            if raw is None:
+                continue
             try:
-                return {
-                    "score": round(float(row["confidence"]), 4),
-                    "tier": str(row.get("slot", "")),
-                }
+                value = float(raw)
             except (TypeError, ValueError):
                 continue
+            if value >= 0 and (target != "entropy_norm" or value <= 1):
+                result[target] = round(value, 4)
+        count = row.get("judge_probability_count")
+        if count is not None:
+            try:
+                result["probability_count"] = int(count)
+            except (TypeError, ValueError):
+                pass
+        return result
     return None
 
 

@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import math
 import sqlite3
 import threading
 import time
@@ -49,9 +50,19 @@ CREATE TABLE IF NOT EXISTS model_calls (
     cost_usd REAL,
     ok INTEGER NOT NULL,
     error_code TEXT,
-    confidence REAL
+    confidence REAL,
+    judge_entropy_bits REAL,
+    judge_entropy_norm REAL,
+    judge_probability_count INTEGER
 )
 """
+
+_MIGRATIONS = {
+    "confidence": "REAL",
+    "judge_entropy_bits": "REAL",
+    "judge_entropy_norm": "REAL",
+    "judge_probability_count": "INTEGER",
+}
 
 _lock = threading.Lock()
 
@@ -59,6 +70,41 @@ _lock = threading.Lock()
 def estimate_cost(slot: str, input_tokens: int, output_tokens: int) -> float:
     price_in, price_out = PRICES_PER_M.get(slot, (0.0, 0.0))
     return round((input_tokens * price_in + output_tokens * price_out) / 1_000_000, 8)
+
+
+def probability_metrics(probabilities: dict) -> dict | None:
+    """Return normalized Shannon entropy for a complete probability map.
+
+    Small rounding errors are normalized; a total probability mass more than
+    0.05 away from one is treated as incomplete. Diagnostic only.
+    """
+    if not isinstance(probabilities, dict) or len(probabilities) < 2:
+        return None
+    values = []
+    for raw in probabilities.values():
+        if isinstance(raw, bool):
+            return None
+        try:
+            value = float(raw)
+        except (TypeError, ValueError):
+            return None
+        if not math.isfinite(value) or value < 0:
+            return None
+        values.append(value)
+    try:
+        total = math.fsum(values)
+    except OverflowError:
+        return None
+    if total <= 0 or not math.isclose(total, 1.0, rel_tol=0.0, abs_tol=0.05):
+        return None
+    distribution = [value / total for value in values]
+    entropy_bits = -math.fsum(p * math.log2(p) for p in distribution if p > 0)
+    entropy_norm = min(1.0, max(0.0, entropy_bits / math.log2(len(distribution))))
+    return {
+        "entropy_bits": round(entropy_bits, 6),
+        "entropy_norm": round(entropy_norm, 6),
+        "probability_count": len(distribution),
+    }
 
 
 def _connect() -> sqlite3.Connection:
@@ -72,10 +118,11 @@ def _connect() -> sqlite3.Connection:
     # _connect callers already swallow errors, and the UI treats a
     # missing score as "no judge", not as a fault.
     try:
-        columns = {r[1] for r in conn.execute("PRAGMA table_info(model_calls)")}
-        if "confidence" not in columns:
-            conn.execute("ALTER TABLE model_calls ADD COLUMN confidence REAL")
-            conn.commit()
+        existing = {row[1] for row in conn.execute("PRAGMA table_info(model_calls)")}
+        for name, sql_type in _MIGRATIONS.items():
+            if name not in existing:
+                conn.execute(f"ALTER TABLE model_calls ADD COLUMN {name} {sql_type}")
+        conn.commit()
     except sqlite3.Error:
         pass
     return conn
@@ -96,6 +143,9 @@ def record(
     ok: bool = True,
     error_code: str = "",
     confidence: float | None = None,
+    judge_entropy_bits: float | None = None,
+    judge_entropy_norm: float | None = None,
+    judge_probability_count: int | None = None,
 ) -> None:
     """Write one row. kind is "chat", "judge" or "route"."""
     try:
@@ -105,8 +155,9 @@ def record(
             try:
                 conn.execute(
                     "INSERT INTO model_calls (ts, kind, pane, tier, slot, provider, model,"
-                    " route_reason, input_tokens, output_tokens, latency_ms, cost_usd, ok,"
-                    " error_code, confidence) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    " route_reason, input_tokens, output_tokens, latency_ms, cost_usd, ok, error_code,"
+                    " confidence, judge_entropy_bits, judge_entropy_norm, judge_probability_count)"
+                    " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (
                         time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                         kind,
@@ -123,6 +174,9 @@ def record(
                         1 if ok else 0,
                         error_code[:80],
                         float(confidence) if confidence is not None else None,
+                        judge_entropy_bits,
+                        judge_entropy_norm,
+                        judge_probability_count,
                     ),
                 )
                 conn.commit()

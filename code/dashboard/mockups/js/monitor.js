@@ -97,7 +97,10 @@
 
   function stats(s) {
     const c = s.cost, j = s.judge;
-    return `<div class="stats">
+    const entropy = j && Number.isFinite(j.entropy_norm)
+      ? h("ui_p_judge_entropy", { value: Math.round(j.entropy_norm * 100) })
+      : j ? h("ui_p_judge_entropy_missing") : "";
+    return `<div class="stats">`
       <section class="panel"><h2>${h("ui_p_cost")}</h2>
         <p class="big">${c ? UI.money(c.usd, c.usd < 1 ? 3 : 2) : "-"}</p>
         <div class="gauge"><i style="--v:${c ? Math.max(0.01, Math.min(1, c.usd / c.cap)) : 0}"></i></div>
@@ -107,6 +110,7 @@
         <p class="big">${j ? j.score.toFixed(2) : "-"}</p>
         <div class="gauge"><i style="--v:${j ? j.score : 0}"></i></div>
         <p class="note">${j ? h("ui_p_judge_what", { tier: j.tier }) : h("ui_p_judge_none")}</p>
+        ${entropy ? `<p class="note">${entropy}</p>` : ""}
       </section>
     </div>`;
   }
