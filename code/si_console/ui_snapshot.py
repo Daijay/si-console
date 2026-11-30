@@ -122,6 +122,46 @@ def _cost() -> dict:
     }
 
 
+def _judge() -> dict | None:
+    """Latest judge attempt, with confidence only when valid."""
+    for row in telemetry.rows(limit=200):
+        if row.get("kind") != "judge":
+            continue
+        if not row.get("ok") or row.get("judge_confidence") is None:
+            return None
+        try:
+            score = float(row["judge_confidence"])
+        except (TypeError, ValueError):
+            return None
+        if not 0.0 <= score <= 1.0:
+            return None
+        result = {
+            "score": round(score, 4),
+            "tier": str(row.get("model") or row.get("slot") or "unknown"),
+        }
+        for source, target in (
+            ("judge_entropy_norm", "entropy_norm"),
+            ("judge_entropy_bits", "entropy_bits"),
+        ):
+            raw = row.get(source)
+            if raw is None:
+                continue
+            try:
+                value = float(raw)
+            except (TypeError, ValueError):
+                continue
+            if value >= 0 and (target != "entropy_norm" or value <= 1):
+                result[target] = round(value, 4)
+        count = row.get("judge_probability_count")
+        if count is not None:
+            try:
+                result["probability_count"] = int(count)
+            except (TypeError, ValueError):
+                pass
+        return result
+    return None
+
+
 def build(store: StateStore | None = None, request: dict | None = None) -> dict:
     """One snapshot. Any source failure returns the offline snapshot."""
     from si_console import approval
@@ -181,7 +221,7 @@ def build(store: StateStore | None = None, request: dict | None = None) -> dict:
                 if task is not None and task.risk_reason else None
             ),
             "cost": cost,
-            "judge": None,   # confidence not stored in telemetry yet
+            "judge": _judge(),
             "faults": faults,
             "said": "",      # STT not wired yet
             "current_task_id": task.id if task else "",
