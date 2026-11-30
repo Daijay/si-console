@@ -180,7 +180,9 @@ There is deliberately **no** approve, reject or kill endpoint. Screens are read 
 
 ### Snapshot fields
 
-`console_state, round, max_rounds, mode, replay, lang, agents{coord,a1,a2,guard}, kill_active, resume_required, software_freeze, approval{task_id, agent, risk, action{id,params}, command, why{id,params}, checks[], verdict, expires_at, reject_proposed}, outcome{code, params}, cost{usd, cap, calls}, judge{score, tier}, faults{net, mic, models, vault, cost_cap}, said`
+The judge's choice uncertainty is normalized Shannon entropy from its returned option probabilities (0% = concentrated on one option; 100% = evenly spread across the offered options). It is diagnostic context only: it does not affect routing, GUARD, or physical approval. It is unavailable when a backend does not return a complete probability distribution.
+
+`console_state, round, max_rounds, mode, replay, lang, agents{coord,a1,a2,guard}, kill_active, resume_required, software_freeze, approval{task_id, agent, risk, action{id,params}, command, why{id,params}, checks[], verdict, expires_at, reject_proposed}, outcome{code, params}, cost{usd, cap, calls}, judge{score, tier, entropy_norm, entropy_bits, probability_count}, faults{net, mic, models, vault, cost_cap}, said`
 
 `js/fixtures.js` is a working example of the shape. It uses short names (`secondsLeft`, `action`, `params`) that the live adapter should map.
 
