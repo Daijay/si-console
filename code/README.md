@@ -73,7 +73,11 @@ python3 -m venv .venv
 On Windows use `.venv\Scripts\python`. `gpiozero` is only needed on the Pi and
 `python-pptx` only for slides.
 
-Last run 2026-11-30 on Windows: 275 passed.
+`pytest.ini` limits a plain `pytest` run to `tests/`. The hardware check in
+`si_console/gpio_test.py` needs a real Pi with the buttons and LEDs wired, so run
+it on the Pi on its own: `python3 -m pytest si_console/gpio_test.py -v`.
+
+Last run 2026-11-29: 292 passed.
 
 ## Refresh the replay prices
 

@@ -627,7 +627,7 @@ Safety: safety glasses on. Soldering iron 60W adjustable. Borrow first. Do not s
 
 | Dates | Work | Gate |
 |---|---|---|
-| Fri Nov 20 | Design day 1. Research, blueprints, ARCHITECTURE.md, INTEGRATION.md, BOM.csv, LASER_AND_TOOLS.md, BUILD_PLAN.md, TEST_PLAN.md, DEMO_SCRIPT.md, OPEN_QUESTIONS.md, MORNING_SUMMARY.md. | Research done. |
+| Fri Nov 20 | Design day 1. Research, blueprints, ARCHITECTURE.md, INTEGRATION.md, BOM.csv, LASER_AND_TOOLS.md, BUILD_PLAN.md, TEST_PLAN.md, DEMO_SCRIPT.md, OPEN_QUESTIONS.md. | Research done. |
 | Sat Nov 21 to Sun Nov 22 | Design days 2 to 3. Budget and monitor decisions. Start CAD. Draw all 6 acrylic panels. Cardboard mockup. Test button spacing. Start the starter firmware skeleton. | Cardboard mockup passes Stage 0. CAD draft is complete enough to send for a quote. |
 | Mon Nov 23 to Tue Nov 24 | Submit the Fallen design package. Ask Fallen the grant cap, approval time, self-funded parts, AI-assisted code with disclosure, team size. See section 13.4. Send the CAD files to MakerLabs for a quote in parallel. Do not wait for Fallen approval to get a laser quote. | Submission sent. MakerLabs quote in hand. Laser cost known, 50 to 90 CAD estimated. |
 | Wed Nov 25 to Fri Nov 27 | Approval window, estimated 2 to 4 business days. If approval comes early, move the order up. If approval is late, do not order the Pi on a guess. Wait for approval. Use the wait to finish the firmware skeleton and the voice test plan. If approval has not come by Fri Nov 27, email Fallen once to ask for a status update. | Fallen approval received, or a clear no-go date is set. |
