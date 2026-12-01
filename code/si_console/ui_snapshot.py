@@ -198,16 +198,21 @@ def build(store: StateStore | None = None, request: dict | None = None) -> dict:
         if task is None and tasks:
             task = tasks[0]
         last_error = str(state.get("last_error", "")).upper()
-        word = "ui_w_ready"
+        # Replay drives the screen word from the recorded script. It is
+        # still the same id space, and kill still wins: a frozen console
+        # must never show "approve" because a recording said so.
+        replay_word = str(state.get("replay_word", ""))
+        in_replay = bool(replay_word)
+        word = replay_word or "ui_w_ready"
         if state.get("kill_active"):
             word = "ui_w_frozen"
         elif state.get("resume_required"):
             word = "ui_w_still_frozen"
         elif "VAULT" in last_error:
             word = "ui_w_offline"
-        elif state.get("approval_pending") and task is not None:
+        elif not in_replay and state.get("approval_pending") and task is not None:
             word = "ui_w_waiting"
-        elif task is not None:
+        elif not in_replay and task is not None:
             word = {
                 "working": "ui_w_working",
                 "blocked": "ui_w_blocked",
@@ -230,7 +235,9 @@ def build(store: StateStore | None = None, request: dict | None = None) -> dict:
             "round": int(task.round) if task else 0,
             "max_rounds": config.ROUND_LIMIT,
             "mode": str(state.get("mode", config.MODE)),
-            "replay": config.REPLAY_SCENARIO,
+            "replay": str(state.get("replay", config.REPLAY_SCENARIO)),
+            "replay_word": replay_word,
+            "banner": "ui_f_replay" if in_replay else "",
             "lang": str(state.get("lang", config.LANG)),
             "agents": _agents(state, task),
             "kill_active": bool(state.get("kill_active")),

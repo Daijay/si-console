@@ -112,5 +112,26 @@ setImmediate(() => {
     if (!monitorHtml.includes("Choice uncertainty: 42%"))
       fail("judge entropy is missing from the rendered monitor");
     console.log("monitor render OK: judge entropy reached the screen");
+
+    // Third pass: a recorded run shows the replay banner and word.
+    snapshot.judge = null;
+    snapshot.mode = "replay";
+    snapshot.replay = "2022";
+    snapshot.banner = "ui_f_replay";
+    snapshot.console_state = "ui_w_done";
+    vm.runInContext(read("live.js"), ctx);
+    setImmediate(() => {
+      const replayLive = ctx.window.STATES.live;
+      if (!replayLive.banner || replayLive.banner !== "ui_f_replay")
+        fail("replay banner was lost in the live adapter");
+      if (replayLive.word !== "ui_w_done")
+        fail("recorded word was lost in the live adapter");
+      vm.runInContext(`UI.start = (render) => { captured3 = render; };`, ctx);
+      vm.runInContext(read("mini.js"), ctx);
+      const replayHtml = vm.runInContext(`captured3(window.STATES.live, 0)`, ctx);
+      if (!replayHtml.includes("This is a recorded run"))
+        fail("replay banner is missing from the rendered mini screen");
+      console.log("replay render OK: banner and recorded word reached the screen");
+    });
   });
 });

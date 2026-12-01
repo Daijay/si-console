@@ -2,6 +2,13 @@
 
 Dated log of decisions and revisions. Newest first.
 
+## 2026-12-01, offline replay (Step 7)
+- New `si_console/replay.py`: `python -m si_console.replay 2020|2022` runs a fixed script against the committed CSVs. Rankings are computed by `rules_engine.rank_sectors` at the scenario date (2020-03-16 or 2022-06-15), so the same files always give the same proposal. No DeepSeek, no network, no Pi.
+- Replay writes the same artifacts as the live path (task note, `state.json`, outbox) so the screens need no replay-specific code. It never writes an approval request and never sets `approved_by` in the vault: a recorded "approved" word cannot be mistaken for a green press.
+- `ui_snapshot` honours `replay_word` when in replay mode and emits `banner: ui_f_replay`; kill still wins. `live.js` maps `banner`, `sub`, `subParams` and `dots` through to the renderers.
+- New `code/tests/test_replay.py` (9 tests) plus a third Node render pass for the replay banner. 303 tests pass (was 294). The Node test now covers approval, judge entropy and replay on the real screen renderers.
+- Still undefined: a recorder/player file format. This is a deterministic generated run, not playback of a saved recording.
+
 ## 2026-11-30, full-repo audit fixes
 - Fixed a syntax error in `monitor.js:103` introduced by the entropy commit: the `stats()` template literal was closed early, so the entire monitor page failed to parse and rendered nothing. Found by extending the Node render test to cover the monitor with a judge object.
 - `ui_snapshot` emits `ui_reason_<CODE>` for every task reason, but `strings.json` had only 3 of the 27 valid codes. 24 states would have painted a raw key on the kiosk. Added EN/ZH screen text for all 27 codes and a test that checks every emitted id resolves in both languages.

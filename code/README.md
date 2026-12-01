@@ -82,7 +82,14 @@ On Windows use `.venv\Scripts\python`. `gpiozero` is only needed on the Pi and
 `si_console/gpio_test.py` needs a real Pi with the buttons and LEDs wired, so run
 it on the Pi on its own: `python3 -m pytest si_console/gpio_test.py -v`.
 
-Last run 2026-11-30 on Windows: 294 passed.
+Last run 2026-12-01 on Windows: 303 passed.
+
+## Run the offline replay
+
+From `code/`: `python -m si_console.replay 2020` or `... 2022`. It computes the
+ranking from the committed CSVs, writes a recorded sequence to `state.json`,
+and the screens show a "recorded run" banner. No API key or network is needed.
+The replay is a deterministic script, not playback of a saved recording.
 
 ## Refresh the replay prices
 

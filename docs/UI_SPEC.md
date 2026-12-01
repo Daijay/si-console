@@ -182,7 +182,7 @@ There is deliberately **no** approve, reject or kill endpoint. Screens are read 
 
 The judge's choice uncertainty is normalized Shannon entropy from its returned option probabilities (0% = concentrated on one option; 100% = evenly spread across the offered options). It is diagnostic context only: it does not affect routing, GUARD, or physical approval. It is unavailable when a backend does not return a complete probability distribution.
 
-`console_state, round, max_rounds, mode, replay, lang, agents{coord,a1,a2,guard}, kill_active, resume_required, software_freeze, approval{task_id, agent, risk, action{id,params}, command, why{id,params}, checks[], verdict, expires_at, reject_proposed}, outcome{code, params}, cost{usd, cap, calls}, judge{score, tier, entropy_norm, entropy_bits, probability_count}, faults{net, mic, models, vault, cost_cap}, said`
+`console_state, round, max_rounds, mode, replay, replay_word, banner, lang, agents{coord,a1,a2,guard}, kill_active, resume_required, software_freeze, approval{task_id, agent, risk, action{id,params}, command, why{id,params}, checks[], verdict, expires_at, reject_proposed}, outcome{code, params}, cost{usd, cap, calls}, judge{score, tier, entropy_norm, entropy_bits, probability_count}, faults{net, mic, models, vault, cost_cap}, said`
 
 `js/fixtures.js` is a working example of the shape. It uses short names (`secondsLeft`, `action`, `params`) that the live adapter should map.
 
@@ -192,11 +192,12 @@ The judge's choice uncertainty is normalized Shannon entropy from its returned o
 - 2026-11-28: the coordinator writes `approval_request.json` and waits; the bridge polls it and arms the green button. Screens still need to render `approval.command`.
 - 2026-11-28: the 120 s expiry is decided. The bridge blocks the task with `HUMAN_TIMEOUT`, runs nothing and never revives it.
 - 2026-11-28: `GET /api/ui/state` and the static `/ui/` mount are live, loopback only, no token. `js/live.js` maps the snapshot into the existing fixture shape; a bad snapshot shows api-down. The exact approval command is rendered verbatim (escaped) on both screens. No approve/reject/kill endpoint exists.
+- 2026-12-01: `replay_word` and `banner` are live. In replay mode the snapshot uses the recorded word; kill still overrides it. The adapter maps `banner`, `sub`, `subParams` and `dots` through to the renderers.
 - 2026-11-29: `judge{score, tier}` is live. `judge.ask()` records its self-reported confidence to telemetry; `ui_snapshot` reads the newest judge row. `faults.models` is driven by the newest model call plus `last_error`, not a hardcoded false. `faults.net` and `faults.mic` remain false until those probes exist.
 - Risk tiers do not exist. Proposed: high = changes the portfolio, medium = writes a file or runs a command.
 - The mapping of code roles to LEDs is not written in code. Assumed: coordinator = COORD, signal = AGENT 1, execution = AGENT 2, risk = GUARD.
 - The daily cost cap is configured but not enforced.
-- The offline recorded run does not exist yet.
+- 2026-12-01: the offline recorded run exists. `python -m si_console.replay 2020|2022` runs a fixed script against the committed CSVs and writes `state.json` with `mode=replay`, `replay` and `replay_word`. The snapshot honours `replay_word` (kill still wins) and sets `banner: ui_f_replay`. No approval request or `approved_by` is written, so a recording can never be mistaken for a live proposal. The recorder/player file format is still undefined: the run is generated from code plus data, not played back from a recording.
 
 ## 8. How it was checked
 
