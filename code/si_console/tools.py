@@ -38,6 +38,7 @@ FIXED_MENU = {
     "mark_done",
     "speak",
     "escalate",
+    "dispatch_worker",
 }
 
 
@@ -262,6 +263,37 @@ TOOLS: dict[str, Tool] = {
             ["title", "bullets", "slide_count", "lang", "output_path"],
         ),
     ),
+    "dispatch_worker": Tool(
+        name="dispatch_worker",
+        tag=NEEDS_APPROVAL,
+        description=(
+            "Route one scoped subtask to a worker tier through the rules "
+            "router. Always needs approval: a worker can spend tokens and "
+            "its result can feed a proposal. No model id or key is accepted."
+        ),
+        roles={"coordinator"},
+        schema=_schema(
+            {
+                "agent": {
+                    "type": "string",
+                    "enum": ["t1", "t2", "t3"],
+                    "description": "Worker tier, not a model name.",
+                },
+                "prompt": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 4000,
+                    "description": "The scoped task text. No keys, no free tool names.",
+                },
+                "skill": {
+                    "type": "string",
+                    "description": "Must be one of the router's fixed skills.",
+                },
+                "task_id": {"type": "string", "description": "Target task note id."},
+            },
+            ["agent", "prompt", "skill", "task_id"],
+        ),
+    ),
     "speak_sentence": Tool(
         name="speak_sentence",
         tag=SAFE,
@@ -415,6 +447,25 @@ def validate_tool_call(name: str, args: dict) -> None:
             raise ToolError(
                 "BAD_SCHEMA",
                 "Slide output must be under vault/si-console/slides/.",
+            )
+    if name == "dispatch_worker":
+        from si_console import router  # local: router imports tools indirectly
+
+        skill = str(args.get("skill", ""))
+        if skill not in router.SKILL_TIERS:
+            raise ToolError(
+                "BAD_ACTION",
+                f"Unknown worker skill: {skill!r}.",
+                remedy=f"Use one of: {', '.join(sorted(router.SKILL_TIERS))}.",
+            )
+        # The requested agent is a tier label, not a model. The router
+        # still makes the final choice from the skill and the prompt;
+        # the caller cannot name a model or a key.
+        if str(args.get("agent", "")) not in (config.T1, config.T2, config.T3):
+            raise ToolError(
+                "BAD_ACTION",
+                f"Unknown worker tier: {args.get('agent')!r}.",
+                remedy="Use t1, t2 or t3.",
             )
 
 

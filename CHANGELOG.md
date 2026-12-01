@@ -2,6 +2,12 @@
 
 Dated log of decisions and revisions. Newest first.
 
+## 2026-12-01, worker dispatch (next software step)
+- Added `dispatch_worker` to both the fixed menu and the tool registry, tagged NEEDS APPROVAL and restricted to the coordinator. It accepts only a tier (`t1`/`t2`/`t3`), a scoped prompt, a skill from `router.SKILL_TIERS`, and a target task id. No model name or key can be passed.
+- `tool_runtime.dispatch_worker` calls `router.dispatch()` only after validation, GUARD and a green press, then writes a worker note to the vault. Escalation and zero-path replies are returned as results; an empty reply is a failure, not a success. The target task must exist.
+- New `code/tests/test_worker_dispatch.py` (12 tests) covers the allow lists, key leakage, worker note, empty/escalate/zero-path outcomes, and that a timeout never reaches the router. 315 tests pass (was 303).
+- Spec change: the fixed menu grew by one action. The worker dispatch path now exists; the arena contest runner and dedicated worker screen do not.
+
 ## 2026-12-01, offline replay (Step 7)
 - New `si_console/replay.py`: `python -m si_console.replay 2020|2022` runs a fixed script against the committed CSVs. Rankings are computed by `rules_engine.rank_sectors` at the scenario date (2020-03-16 or 2022-06-15), so the same files always give the same proposal. No DeepSeek, no network, no Pi.
 - Replay writes the same artifacts as the live path (task note, `state.json`, outbox) so the screens need no replay-specific code. It never writes an approval request and never sets `approved_by` in the vault: a recorded "approved" word cannot be mistaken for a green press.

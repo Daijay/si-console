@@ -17,7 +17,7 @@ import shlex
 from datetime import date
 from pathlib import Path
 
-from si_console import config, make_slides, models, outbox, websearch
+from si_console import config, make_slides, models, outbox, router, websearch
 from si_console.errors import ToolError, VaultError
 from si_console.guard import check_shell_command
 from si_console.rules_engine import rank_sectors
@@ -219,6 +219,72 @@ def fetch_url(args: dict) -> dict:
         raise ToolError("SOURCE_ERROR", f"Fetch failed: {exc}") from None
 
 
+def dispatch_worker(args: dict) -> dict:
+    """Route one scoped subtask through the rules router. The router
+    decides the tier; this body cannot name a model or pass a key.
+    Escalation and the $0 path are results, not crashes: they are
+    returned to the coordinator, which turns them into a rejected
+    round and eventually an escalation note.
+    """
+    from si_console.errors import EscalationNeeded, ZeroPathNeeded
+    from si_console.vault import list_tasks, write_research_note
+
+    prompt = str(args["prompt"]).strip()
+    skill = str(args["skill"])
+    task_id = str(args.get("task_id", ""))
+    if not prompt or len(prompt) > 4000:
+        raise ToolError("BAD_SCHEMA", "Worker prompt must be 1 to 4000 characters.")
+    # The target task must exist. A stale id must not become a worker
+    # note attached to nothing.
+    if not any(t.id == task_id for t in list_tasks()):
+        raise ToolError("BAD_DEPENDENCY", f"Unknown target task: {task_id!r}.")
+    try:
+        result = router.dispatch(
+            prompt,
+            skill=skill,
+            pane=config.COORDINATOR_PANE,
+            system="Answer the scoped task only. No keys, no trades, no file writes.",
+        )
+    except (EscalationNeeded, ZeroPathNeeded) as exc:
+        return {
+            "status": "escalate" if isinstance(exc, EscalationNeeded) else "zero_path",
+            "tier": str(args.get("agent", "")),
+            "detail": str(exc.message)[:300],
+            "task_id": task_id,
+        }
+    reply = result.reply
+    if result.escalate or result.zero_path or reply is None:
+        return {
+            "status": "escalate" if result.escalate else "zero_path",
+            "tier": result.route.tier,
+            "detail": str(result.detail)[:300],
+            "task_id": task_id,
+        }
+    text = str(reply.text or "").strip()
+    if not text:
+        # Empty output is not a success. The coordinator must not treat
+        # a blank worker reply as work done.
+        return {
+            "status": "empty",
+            "tier": result.route.tier,
+            "detail": "Worker returned no text.",
+            "task_id": task_id,
+        }
+    name = write_research_note(
+        title=f"Worker {result.route.tier} for {task_id}",
+        content=f"Task: {task_id}\nSkill: {skill}\n\n{text[:10000]}",
+        task_id=task_id,
+    )
+    return {
+        "status": "dispatched",
+        "tier": result.route.tier,
+        "route_reason": result.route.reason,
+        "task_id": task_id,
+        "note": name,
+        "text": _clip(text, 500),
+    }
+
+
 def speak_sentence(args: dict) -> dict:
     """Publish a prewritten speech id. TTS is not wired yet: the
     bridge will render the id when the voice model is chosen."""
@@ -251,6 +317,7 @@ HANDLERS = {
     "update_task_status": update_task_status,
     "read_portfolio": read_portfolio,
     "make_slides": make_slides_call,
+    "dispatch_worker": dispatch_worker,
     "speak_sentence": speak_sentence,
     "show_message": show_message,
 }
