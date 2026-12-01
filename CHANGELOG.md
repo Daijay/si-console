@@ -2,6 +2,12 @@
 
 Dated log of decisions and revisions. Newest first.
 
+## 2026-11-30, GPIO fixes found on simulated pins
+- `gpio_layer.py` crashed at start on gpiozero (`when_pressed` is a property). The kill switch was never read, and its polarity was inverted. Buttons could be garbage collected. All fixed.
+- The language now follows the toggle position (open EN, closed ZH). A latched or remembered kill is replayed at start so green can resume.
+- `gpio_test.py` kill readout polarity and button prompts fixed. `bridge.service` turns LEDs off in `ExecStopPost`. `SI_GPIO_ENABLED` added to `.env.example`.
+- New `code/tests/test_gpio_real_backend.py` (gpiozero mock pins). 308 tests pass. Not yet run on a Pi.
+
 ## 2026-12-01, offline replay (Step 7)
 - New `si_console/replay.py`: `python -m si_console.replay 2020|2022` runs a fixed script against the committed CSVs. Rankings are computed by `rules_engine.rank_sectors` at the scenario date (2020-03-16 or 2022-06-15), so the same files always give the same proposal. No DeepSeek, no network, no Pi.
 - Replay writes the same artifacts as the live path (task note, `state.json`, outbox) so the screens need no replay-specific code. It never writes an approval request and never sets `approved_by` in the vault: a recorded "approved" word cannot be mistaken for a green press.
