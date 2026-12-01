@@ -2,6 +2,13 @@
 
 Dated log of decisions and revisions. Newest first.
 
+## 2026-12-01, stress and freeze pass (Step 8)
+- **Real bug fixed:** `on_green_press` had no lock. Eight simultaneous presses all returned "approved" and would each have released the same task. `button_lock` now serializes green, red, kill and `poll_approval`, so one press has exactly one effect whether it comes from GPIO, the poll loop or the API.
+- New `code/tests/test_stress_freeze.py` (19 tests): kill mid-approval-wait, kill blocks every working task, claim release, reset-plus-green resume, green at exactly 120 s, both button orders, eight concurrent greens, 100 repeated presses, bridge restart with a stale request, corrupt request, done-task request, rapid kill toggling, round limit, and cost-cap reporting.
+- New `tools/booth_soak.py`: 200 cycles of approve/reject/expire/kill with no state or vault drift. Run from `code/`: `python tools/booth_soak.py 200`.
+- 356 tests pass locally after merge (was 337).
+- Limit: this is software under fake pins and a mocked model. The Pi bench check and the real-loop run with a stand-in model are still required before `SI_GPIO_ENABLED=1`.
+
 ## 2026-11-30, GPIO fixes found on simulated pins
 - `gpio_layer.py` crashed at start on gpiozero (`when_pressed` is a property). The kill switch was never read, and its polarity was inverted. Buttons could be garbage collected. All fixed.
 - The language now follows the toggle position (open EN, closed ZH). A latched or remembered kill is replayed at start so green can resume.

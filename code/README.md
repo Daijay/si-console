@@ -89,7 +89,13 @@ From `code/`: `python -m si_console.intake "buy XLK"` (or `"买入 XLK"`). It
 queues one signal task with the same fixed vocabulary as voice. It is refused
 while the console is frozen or busy. It never approves anything.
 
-Last run 2026-12-01 after merge: 337 passed.
+## Stress and soak checks
+
+From `code/`: `python tools/booth_soak.py 200` runs 200 approval cycles
+(approve, reject, expire, kill) with fake pins and no model, and checks that
+`state.json`, the vault and the request file stay in sync.
+
+Last run 2026-12-01 after merge: 356 passed.
 
 ## Run the offline replay
 

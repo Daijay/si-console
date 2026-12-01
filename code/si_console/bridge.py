@@ -61,6 +61,11 @@ kill_active = False
 resume_required = False
 approval_pending = False
 approval_task_id = ""
+# One button press must have exactly one effect. The GPIO callback, the
+# approval poll and the HTTP API can all reach these handlers at once.
+# Without a lock, two threads can both read approval_pending=True before
+# either clears it and both approve the same task.
+button_lock = threading.RLock()
 rate_hits: list[float] = []
 
 state_store = StateStore()
@@ -196,6 +201,13 @@ def _clear_approval_state() -> None:
 
 
 def poll_approval(now: float | None = None) -> dict:
+    """Locked wrapper. The poll can clear a request while a button is
+    being pressed; both paths must serialize on the same lock."""
+    with button_lock:
+        return _poll_approval_locked(now)
+
+
+def _poll_approval_locked(now: float | None = None) -> dict:
     """Check the coordinator's request file once. Called every 100 ms
     by the bridge loop, and directly by tests.
 
@@ -260,12 +272,30 @@ def poll_approval(now: float | None = None) -> dict:
 
 
 # --- Button handling -----------------------------------------------------
+# Public handlers take one lock, so a press has exactly one outcome even
+# when GPIO, the poll loop and the API arrive together. The private
+# bodies below hold the original logic unchanged.
+def on_green_press() -> dict:
+    with button_lock:
+        return _on_green_press_locked()
+
+
+def on_red_press() -> dict:
+    with button_lock:
+        return _on_red_press_locked()
+
+
+def on_kill(active: bool) -> dict:
+    with button_lock:
+        return _on_kill_locked(active)
+
+
 # These functions are called by the GPIO layer, not by the API.
 # One press approves one task only. It never approves all queued tasks.
 # If no proposal is pending, a green press does nothing, and the
 # screen shows NO PROPOSAL READY. If kill is active, a green press
 # does nothing. If risk_check is fail, a green press does nothing.
-def on_green_press() -> dict:
+def _on_green_press_locked() -> dict:
     """Green button. Approve one pending proposal, or pick the 2020
     scenario on the start screen, or resume after a kill.
 
@@ -318,7 +348,7 @@ def on_green_press() -> dict:
     return {"status": "approved", "task_id": task.id}
 
 
-def on_red_press() -> dict:
+def _on_red_press_locked() -> dict:
     """Red button. Reject one pending proposal, or pick the 2022
     scenario on the start screen. It does not execute anything. It
     does not change the portfolio. The coordinator routes work back
@@ -339,7 +369,7 @@ def on_red_press() -> dict:
     return {"status": "rejected", "task_id": task_id}
 
 
-def on_kill(active: bool) -> dict:
+def _on_kill_locked(active: bool) -> dict:
     """Kill switch changed. Active means frozen. Within 200 ms the
     bridge must: set kill active, block all working tasks with
     KILL_SWITCH, stop execution, stop voice, set the kill LED
