@@ -80,9 +80,16 @@ On Windows use `.venv\Scripts\python`. `gpiozero` is only needed on the Pi and
 
 `pytest.ini` limits a plain `pytest` run to `tests/`. The hardware check in
 `si_console/gpio_test.py` needs a real Pi with the buttons and LEDs wired, so run
-it on the Pi on its own: `python3 -m pytest si_console/gpio_test.py -v`.
+it on the Pi on its own: `.venv/bin/python -m si_console.gpio_test`
+with the bridge service stopped.
 
-Last run 2026-12-01 on Windows: 303 passed.
+Last run 2026-11-30 on Linux: 325 passed.
+
+## Start a live task by typing
+
+From `code/`: `python -m si_console.intake "buy XLK"` (or `"买入 XLK"`). It
+queues one signal task with the same fixed vocabulary as voice. It is refused
+while the console is frozen or busy. It never approves anything.
 
 ## Run the offline replay
 

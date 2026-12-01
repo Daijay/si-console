@@ -44,7 +44,9 @@ ROLE_LED = {
     "risk": "GUARD",
     "execution": "AGENT 2",
 }
-STATUS_STATE = {"queued", "working", "done", "blocked"}
+# Blink period in seconds per task status, see docs/GPIO_PIN_MAP.md.
+# None is solid on. Any other status (done, or no task) is off.
+BLINK_PERIOD = {"working": None, "queued": 2.0, "blocked": 0.5}
 
 
 class FakeGPIO:
@@ -291,7 +293,7 @@ class GPIOLayer:
         except Exception as exc:  # noqa: BLE001 - stays frozen, fail closed
             log.warning("GPIO freeze restore failed: %s", exc)
 
-    def render_leds(self, state: dict | None = None) -> None:
+    def render_leds(self, state: dict | None = None, now: float | None = None) -> None:
         """Light LEDs from state.json. Kill pattern overrides all:
         status LEDs off, and the button LEDs show the frozen state."""
         state = state if state is not None else self.store.read()
@@ -300,8 +302,10 @@ class GPIOLayer:
         if not frozen:
             role_led = ROLE_LED.get(state.get("current_agent", ""))
             status = state.get("current_status", "")
-            if role_led and status in STATUS_STATE:
-                wanted[role_led] = True
+            if role_led and status in BLINK_PERIOD:
+                period = BLINK_PERIOD[status]
+                now = time.monotonic() if now is None else now
+                wanted[role_led] = period is None or (now % period) < period / 2
             if state.get("approval_pending"):
                 wanted["green button"] = True
         else:

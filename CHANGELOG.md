@@ -6,7 +6,16 @@ Dated log of decisions and revisions. Newest first.
 - `gpio_layer.py` crashed at start on gpiozero (`when_pressed` is a property). The kill switch was never read, and its polarity was inverted. Buttons could be garbage collected. All fixed.
 - The language now follows the toggle position (open EN, closed ZH). A latched or remembered kill is replayed at start so green can resume.
 - `gpio_test.py` kill readout polarity and button prompts fixed. `bridge.service` turns LEDs off in `ExecStopPost`. `SI_GPIO_ENABLED` added to `.env.example`.
-- New `code/tests/test_gpio_real_backend.py` (gpiozero mock pins). 308 tests pass. Not yet run on a Pi.
+- New `code/tests/test_gpio_real_backend.py` (gpiozero mock pins). Not yet run on a Pi.
+
+## 2026-11-30, live demo path
+- New `si_console/intake.py`: a typed buy or sell command queues a task.
+- The bridge copies the live task into `state.json`, so LEDs and screens follow the coordinator. State updates are locked across threads.
+- LEDs: working solid, queued slow blink, blocked fast blink, done off.
+- Coordinator: a failed tool call no longer writes an old copy of the note over a green press or a kill block.
+- `create_task_note` no longer crashes, so one agent can hand a task to the next.
+- `run_python` rules_engine accepts the scenario name (2020, 2022) as its default date.
+- 325 tests pass. The approve, reject and kill loop was run on mock pins with a stand-in model, not on a Pi or a live model.
 
 ## 2026-12-01, offline replay (Step 7)
 - New `si_console/replay.py`: `python -m si_console.replay 2020|2022` runs a fixed script against the committed CSVs. Rankings are computed by `rules_engine.rank_sectors` at the scenario date (2020-03-16 or 2022-06-15), so the same files always give the same proposal. No DeepSeek, no network, no Pi.

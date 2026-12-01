@@ -196,8 +196,16 @@ def run_task(task_id: str, guard_state: GuardState, pane: str | None = None) -> 
             # call discards the whole reply, logs the reason, and
             # the loop continues or escalates at the round limit.
             log_lines.append(f"round {rounds} rejected: {exc.code}")
+            # Re-read first: the bridge may have written a green press
+            # or a kill block since this copy was read.
+            try:
+                task = read_note(task.id)
+            except VaultError:
+                return LoopResult(task_id, False, rounds, "VAULT_ERROR", log_lines)
             append_log(task, f"round {rounds} rejected {exc.code}")
             write_note(task)
+            if task.status == "blocked":
+                return LoopResult(task_id, False, rounds, task.risk_reason, log_lines)
             if rounds >= config.ROUND_LIMIT:
                 return _escalate(task, rounds, exc.code, log_lines)
             continue

@@ -20,6 +20,7 @@ from pathlib import Path
 from si_console import config, make_slides, models, outbox, websearch
 from si_console.errors import ToolError, VaultError
 from si_console.guard import check_shell_command
+from si_console.replay import scenario_date
 from si_console.rules_engine import rank_sectors
 from si_console.strings import resolve
 from si_console import strings as strings_module
@@ -119,9 +120,11 @@ def run_python(args: dict) -> dict:
     if not isinstance(params, dict):
         raise ToolError("BAD_SCHEMA", "run_python args must be an object.")
     if script == "rules_engine":
+        # A scenario name such as 2020 maps to its replay date.
         replay = str(params.get("date", "")) or config.REPLAY_SCENARIO
         try:
-            day = date.fromisoformat(replay)
+            day = (scenario_date(replay) if len(replay) == 4
+                   else date.fromisoformat(replay))
         except ValueError:
             raise ToolError("BAD_SCHEMA", " rules_engine date must be YYYY-MM-DD.") from None
         return {"status": "ran", "script": script, "result": rank_sectors(day)}
@@ -172,7 +175,12 @@ def create_task_note(args: dict) -> dict:
         status="queued",
         type=args["type"],
         mode=args.get("mode", config.MODE),
-        summary=args.get("summary", ""),
+        body=vault.new_task_body(
+            summary=args.get("summary", ""),
+            numbers="None yet.",
+            next_step="Coordinator picks this up.",
+            deps=args.get("depends_on", []),
+        ),
         proposal=args.get("proposal", ""),
         depends_on=args.get("depends_on", []),
         ticker=args.get("ticker", ""),
