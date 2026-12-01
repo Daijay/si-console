@@ -105,13 +105,13 @@ def test_buttons() -> None:
     kill = Button(KILL_SWITCH, bounce_time=KILL_DEBOUNCE_SECONDS)
     lang = Button(LANG_TOGGLE, bounce_time=DEBOUNCE_SECONDS)
     try:
-        input("Press green, then Enter: ")
+        input("Hold green and press Enter: ")
         print(f"  green pressed: {green.is_pressed} (expect True)")
-        input("Press red, then Enter: ")
+        input("Hold red and press Enter: ")
         print(f"  red pressed: {red.is_pressed} (expect True)")
-        input("Hold push to talk, then Enter: ")
+        input("Hold push to talk and press Enter: ")
         print(f"  push to talk held: {ptt.is_pressed} (expect True)")
-        print(f"  kill frozen (HIGH): {kill.is_pressed} (expect False when normal)")
+        print(f"  kill frozen (HIGH): {not kill.is_pressed} (expect False when normal)")
         print(f"  toggle state: {lang.is_pressed} (EN or ZH, label the switch)")
     finally:
         green.close()
@@ -131,11 +131,11 @@ def test_kill_loop(seconds: int = 10) -> None:
 
     print(f"Kill poll test for {seconds} seconds. Press and release kill.")
     kill = Button(KILL_SWITCH, bounce_time=KILL_DEBOUNCE_SECONDS)
-    last = kill.is_pressed
+    last = not kill.is_pressed
     print(f"  start frozen: {last} (expect False)")
     end = time.time() + seconds
     while time.time() < end:
-        now = kill.is_pressed
+        now = not kill.is_pressed
         if now != last:
             print(f"  kill changed to frozen: {now}")
             last = now

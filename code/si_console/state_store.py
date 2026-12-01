@@ -22,6 +22,7 @@ import os
 import re
 import secrets
 import tempfile
+import threading
 import time
 from pathlib import Path
 from typing import Optional
@@ -58,6 +59,9 @@ def _read_json(path: Path) -> dict:
     return data if isinstance(data, dict) else {}
 
 
+_UPDATE_LOCK = threading.Lock()
+
+
 class StateStore:
     """state.json. The dashboard reads it, never the vault directly.
 
@@ -78,9 +82,12 @@ class StateStore:
         return state
 
     def update(self, **fields) -> dict:
-        state = self.read()
-        state.update(fields)
-        return self.write(state)
+        # The bridge updates from several threads. Without the lock a
+        # slower writer could put back an old kill_active value.
+        with _UPDATE_LOCK:
+            state = self.read()
+            state.update(fields)
+            return self.write(state)
 
 
 class ClaimStore:

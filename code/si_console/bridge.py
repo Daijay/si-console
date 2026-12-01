@@ -384,6 +384,43 @@ def request_approval(task_id: str) -> dict:
     return {"status": "approval_pending", "task_id": task.id}
 
 
+# --- Live task state -----------------------------------------------------
+def sync_task_state() -> dict:
+    """Copy the live task from the vault into state.json, so the LEDs and
+    screens follow the coordinator. The vault is the truth. Writes only
+    when something changed. Kill and a pending approval own the state, so
+    nothing is synced then. Replay tasks are written by replay.py."""
+    if kill_active or resume_required or approval_pending:
+        return {}
+    state = state_store.read()
+    tasks = [t for t in list_tasks() if not t.id.startswith("replay-")]
+    working = [t for t in tasks if t.status == "working"]
+    queued = [t for t in tasks if t.status == "queued"]
+    current = next((t for t in tasks if t.id == state.get("current_task_id")), None)
+    if working:
+        target = max(working, key=lambda t: t.updated or "")
+    elif queued:
+        target = min(queued, key=lambda t: t.created or "")
+    else:
+        target = current
+    fields: dict = {}
+    if state.get("approval_pending"):
+        fields["approval_pending"] = False  # left over from before a restart
+    if target is not None:
+        fields.update(
+            current_task_id=target.id,
+            current_agent=target.agent,
+            current_status=target.status,
+        )
+        if state.get("replay_word"):
+            # A live task takes the screens back from a finished replay.
+            fields.update(replay_word="", mode=config.MODE)
+    changed = {k: v for k, v in fields.items() if state.get(k) != v}
+    if changed:
+        state_store.update(**changed)
+    return changed
+
+
 # --- Approval poll loop --------------------------------------------------
 _approval_thread_started = False
 
@@ -395,6 +432,7 @@ def _approval_loop() -> None:
         try:
             poll_approval()
             drain_outbox()
+            sync_task_state()
         except Exception:  # noqa: BLE001 - the loop must survive a bad file
             pass
         time.sleep(approval.POLL_SECONDS)

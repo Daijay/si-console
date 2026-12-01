@@ -44,7 +44,9 @@ ROLE_LED = {
     "risk": "GUARD",
     "execution": "AGENT 2",
 }
-STATUS_STATE = {"queued", "working", "done", "blocked"}
+# Blink period in seconds per task status, see docs/GPIO_PIN_MAP.md.
+# None is solid on. Any other status (done, or no task) is off.
+BLINK_PERIOD = {"working": None, "queued": 2.0, "blocked": 0.5}
 
 
 class FakeGPIO:
@@ -55,7 +57,8 @@ class FakeGPIO:
     def __init__(self):
         self.leds: dict[int, bool] = {}
         self.buttons: dict[int, object] = {}
-        self.callbacks: dict[int, list] = {}
+        self.devices: dict[int, "_FakeButton"] = {}
+        self._kill = None
 
     def make_led(self, pin: int):
         self.leds[pin] = False
@@ -63,16 +66,29 @@ class FakeGPIO:
 
     def make_button(self, pin: int, bounce_time: float = 0.0):
         self.buttons[pin] = {"bounce_time": bounce_time}
-        self.callbacks.setdefault(pin, [])
-        return _FakeButton(self, pin)
+        self.devices[pin] = _FakeButton(self, pin)
+        return self.devices[pin]
 
     def press(self, pin: int) -> None:
-        """Simulate one physical press. One call = one edge."""
-        for callback in list(self.callbacks.get(pin, [])):
-            callback()
+        """Simulate one contact closing. One call = one edge."""
+        button = self.devices[pin]
+        button.is_pressed = True
+        if button.when_pressed:
+            button.when_pressed()
+
+    def release(self, pin: int) -> None:
+        """Simulate one contact opening."""
+        button = self.devices[pin]
+        button.is_pressed = False
+        if button.when_released:
+            button.when_released()
+
+    def watch_kill(self, button) -> None:
+        button.is_pressed = True  # NC switch: closed at rest
+        self._kill = button
 
     def is_frozen(self) -> bool:
-        return False
+        return bool(self._kill and not self._kill.is_pressed)
 
     def set_lang(self, lang: str) -> None:
         pass
@@ -97,9 +113,10 @@ class _FakeButton:
     def __init__(self, owner: FakeGPIO, pin: int):
         self.owner = owner
         self.pin = pin
-
-    def when_pressed(self, callback) -> None:
-        self.owner.callbacks[self.pin].append(callback)
+        self.is_pressed = False
+        # Plain attributes, assigned the same way as on gpiozero.
+        self.when_pressed = None
+        self.when_released = None
 
     def close(self) -> None:
         pass
@@ -122,9 +139,18 @@ class RealGPIO:
     def make_button(self, pin: int, bounce_time: float = 0.0):
         return self._Button(pin, bounce_time=bounce_time)
 
+    def watch_kill(self, button) -> None:
+        self._kill = button
+
     def is_frozen(self) -> bool:
-        """NC kill: normal LOW, frozen HIGH, broken wire HIGH."""
-        return bool(self._kill and self._kill.is_pressed)
+        """NC kill: normal LOW, frozen HIGH, broken wire HIGH.
+
+        With the internal pull-up, gpiozero reports is_pressed True
+        while the pin is LOW, so frozen is "not pressed". No kill
+        button registered counts as frozen (fail closed)."""
+        if self._kill is None:
+            return True
+        return not self._kill.is_pressed
 
     def set_lang(self, lang: str) -> None:
         """Language toggle is read on change; switching the spoken
@@ -156,7 +182,7 @@ class GPIOLayer:
         self.store = store or StateStore()
         self.render_seconds = render_seconds
         self._leds: dict[str, object] = {}
-        self._kill_button = None
+        self._buttons: dict[str, object] = {}
         self._threads: list[threading.Thread] = []
         self._stop = threading.Event()
 
@@ -172,6 +198,8 @@ class GPIOLayer:
             thread.join(timeout=2)
         for led in self._leds.values():
             led.off()
+        for device in [*self._buttons.values(), *self._leds.values()]:
+            device.close()
 
     def _start_thread(self, name: str, target) -> None:
         thread = threading.Thread(target=target, name=name, daemon=True)
@@ -183,15 +211,23 @@ class GPIOLayer:
             self._leds[name] = self.gpio.make_led(pin)
 
     def _bind_buttons(self) -> None:
-        green = self.gpio.make_button(GREEN_BUTTON, DEBOUNCE_SECONDS)
-        green.when_pressed(self._on_green)
-        red = self.gpio.make_button(RED_BUTTON, DEBOUNCE_SECONDS)
-        red.when_pressed(self._on_red)
-        self._kill_button = self.gpio.make_button(KILL_SWITCH, KILL_DEBOUNCE_SECONDS)
-        ptt = self.gpio.make_button(PTT_BUTTON, DEBOUNCE_SECONDS)
-        ptt.when_pressed(lambda: self._on_ptt())
-        lang = self.gpio.make_button(LANG_TOGGLE, DEBOUNCE_SECONDS)
-        lang.when_pressed(lambda: self._on_lang())
+        """Keep a reference to every button: gpiozero closes a device
+        that is garbage collected, and its callbacks stop with it."""
+        make = self.gpio.make_button
+        self._buttons = {
+            "green": make(GREEN_BUTTON, DEBOUNCE_SECONDS),
+            "red": make(RED_BUTTON, DEBOUNCE_SECONDS),
+            "kill": make(KILL_SWITCH, KILL_DEBOUNCE_SECONDS),
+            "ptt": make(PTT_BUTTON, DEBOUNCE_SECONDS),
+            "lang": make(LANG_TOGGLE, DEBOUNCE_SECONDS),
+        }
+        self._buttons["green"].when_pressed = self._on_green
+        self._buttons["red"].when_pressed = self._on_red
+        self.gpio.watch_kill(self._buttons["kill"])
+        self._buttons["ptt"].when_pressed = self._on_ptt
+        self._buttons["lang"].when_pressed = self._on_lang
+        self._buttons["lang"].when_released = self._on_lang
+        self._on_lang()  # match the switch position at start
 
     def _counted(self, name: str, handler) -> None:
         """One press, one call. Debounce is in gpiozero; this guard
@@ -219,28 +255,45 @@ class GPIOLayer:
         self.store.update(last_ptt_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
 
     def _on_lang(self) -> None:
-        new = "zh" if config.LANG == "en" else "en"
+        """The switch position is the language: open EN, closed ZH."""
+        new = "zh" if self._buttons["lang"].is_pressed else "en"
         config.LANG = new
         # The backend hook is for a hardware-side effect only (it does
-        # not exist on the fake). The language itself is owned here.
+        # nothing on the fake). The language itself is owned here.
         self.gpio.set_lang(new)
         self.store.update(lang=new)
 
     def _kill_loop(self) -> None:
         """NC switch: HIGH means frozen. Poll, do not edge-trigger."""
-        previous = self.gpio.is_frozen()
+        self._restore_freeze()
+        # Start from "not frozen" so a switch already latched at boot
+        # is reported on the first pass.
+        previous = False
         while not self._stop.is_set():
             frozen = self.gpio.is_frozen()
             if frozen != previous:
                 try:
                     result = bridge.on_kill(frozen)
                     log.info("GPIO kill switch: %s", result.get("status", result))
-                except Exception as exc:  # noqa: BLE001
+                    previous = frozen
+                except Exception as exc:  # noqa: BLE001 - retried next poll
                     log.warning("GPIO kill handler failed: %s", exc)
-                previous = frozen
             self._stop.wait(KILL_POLL_SECONDS)
 
-    def render_leds(self, state: dict | None = None) -> None:
+    def _restore_freeze(self) -> None:
+        """A restart forgets the bridge's in-memory kill flags while
+        state.json still says frozen. Replay the kill so one green
+        press can resume; otherwise the console stays stuck."""
+        try:
+            state = self.store.read()
+            if state.get("kill_active") or state.get("resume_required"):
+                bridge.on_kill(True)
+                if not self.gpio.is_frozen():
+                    bridge.on_kill(False)
+        except Exception as exc:  # noqa: BLE001 - stays frozen, fail closed
+            log.warning("GPIO freeze restore failed: %s", exc)
+
+    def render_leds(self, state: dict | None = None, now: float | None = None) -> None:
         """Light LEDs from state.json. Kill pattern overrides all:
         status LEDs off, and the button LEDs show the frozen state."""
         state = state if state is not None else self.store.read()
@@ -249,8 +302,10 @@ class GPIOLayer:
         if not frozen:
             role_led = ROLE_LED.get(state.get("current_agent", ""))
             status = state.get("current_status", "")
-            if role_led and status in STATUS_STATE:
-                wanted[role_led] = True
+            if role_led and status in BLINK_PERIOD:
+                period = BLINK_PERIOD[status]
+                now = time.monotonic() if now is None else now
+                wanted[role_led] = period is None or (now % period) < period / 2
             if state.get("approval_pending"):
                 wanted["green button"] = True
         else:
