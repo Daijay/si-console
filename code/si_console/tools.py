@@ -215,9 +215,12 @@ TOOLS: dict[str, Tool] = {
         tag=SAFE,
         description=(
             "Change a task status. Tag is NEEDS APPROVAL for done on an "
-            "order task, SAFE for working or blocked. See tag_for_status."
+            "order task, SAFE for working or blocked. See tag_for_status. "
+            "Signal is listed so a signal task can finish: without it a "
+            "signal agent can never mark its own task done and escalates "
+            "at the round limit. Done on an order task still needs green."
         ),
-        roles={"coordinator", "risk", "execution"},
+        roles={"coordinator", "signal", "risk", "execution"},
         schema=_schema(
             {
                 "task_id": {"type": "string"},

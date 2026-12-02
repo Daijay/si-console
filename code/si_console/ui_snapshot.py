@@ -116,12 +116,15 @@ def _telemetry_rows() -> list[dict]:
 
 
 def _cost(rows: list[dict]) -> dict:
-    today = dt.date.today().isoformat()
-    todays = [r for r in rows if str(r.get("ts", "")).startswith(today)]
+    """Today's spend, from the same SQL aggregate the cap enforcement
+    reads (telemetry.daily_spend), so the screen and the enforcement
+    can never disagree. The rows argument is kept for the caller's
+    signature; the spend is not computed from it."""
+    spend = telemetry.daily_spend()
     return {
-        "usd": round(sum(float(r.get("cost_usd") or 0) for r in todays), 6),
+        "usd": spend["usd"],
         "cap": config.DEEPSEEK_DAILY_CAP_USD,
-        "calls": len(todays),
+        "calls": spend["calls"],
     }
 
 
@@ -210,6 +213,17 @@ def build(store: StateStore | None = None, request: dict | None = None) -> dict:
             word = "ui_w_still_frozen"
         elif "VAULT" in last_error:
             word = "ui_w_offline"
+        elif (
+            "STT" in last_error
+            and not state.get("approval_pending")
+            and (task is None or task.status in ("blocked", "done"))
+        ):
+            # Voice is off (STT unavailable). Show it when the console
+            # is otherwise idle: an approval waiting or a live task
+            # owns the word, and a task that starts later takes it
+            # back. last_error is sticky, so the word stays VOICE OFF
+            # while idle until voice is fixed, which is accurate.
+            word = "ui_w_novoice"
         elif not in_replay and state.get("approval_pending") and task is not None:
             word = "ui_w_waiting"
         elif not in_replay and task is not None:
@@ -221,11 +235,12 @@ def build(store: StateStore | None = None, request: dict | None = None) -> dict:
         rows = _telemetry_rows()
         cost = _cost(rows)
         faults = {
-            # No mic or network probe exists in this build yet. Keep
-            # them false rather than invent a fault; the event log is
-            # where a real failure will be recorded when wired.
+            # No net probe exists in this build yet. Keep it false
+            # rather than invent a fault; the event log is where a
+            # real failure will be recorded when wired. Mic is a real
+            # fault when STT is unavailable: the voice path is down.
             "net": False,
-            "mic": False,
+            "mic": "STT" in last_error,
             "models": _models_fault(rows, last_error),
             "vault": "VAULT" in last_error,
             "cost_cap": cost["usd"] >= cost["cap"],
@@ -251,7 +266,7 @@ def build(store: StateStore | None = None, request: dict | None = None) -> dict:
             "cost": cost,
             "judge": _judge(rows),
             "faults": faults,
-            "said": "",      # STT not wired yet
+            "said": str(state.get("last_voice_text", "")),
             "current_task_id": task.id if task else "",
             "current_status": task.status if task else "",
             "last_message_id": state.get("last_message_id", ""),

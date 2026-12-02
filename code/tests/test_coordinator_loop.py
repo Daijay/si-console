@@ -142,7 +142,10 @@ def test_needs_approval_tool_waits_then_times_out(vault, monkeypatch):
                     _tool_call(
                         "vault_write",
                         {
-                            "path": "vault/si-console/tasks/x.md",
+                            # A log path: NEEDS APPROVAL, but not a
+                            # task note, so the own-task write guard
+                            # does not reject it before the wait.
+                            "path": "vault/si-console/log/x.md",
                             "content": "draft",
                         },
                     )

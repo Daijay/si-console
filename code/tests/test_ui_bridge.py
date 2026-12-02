@@ -74,6 +74,41 @@ def test_kill_overrides_approval(env):
     assert all(v == "off" for v in snap["agents"].values())
 
 
+def test_stt_unavailable_shows_voice_off(env):
+    """STT unavailable: the screen word is VOICE OFF, the heard text
+    is in said, and the mic fault is set. This is the voice feedback
+    the screens render; the outbox id alone is not enough. The task
+    is done first, so the console is idle and nothing owns the word."""
+    from si_console.vault import update_status
+
+    update_status("t-001", "done")
+    env.update(last_voice_text="buy XLK", last_error="STT UNAVAILABLE")
+    snap = ui_snapshot.build(env)
+    assert snap["console_state"] == "ui_w_novoice"
+    assert snap["said"] == "buy XLK"
+    assert snap["faults"]["mic"] is True
+
+
+def test_stt_word_loses_to_a_working_task(env):
+    """A live task owns the word: VOICE OFF must not mask WORKING."""
+    env.update(last_voice_text="buy XLK", last_error="STT UNAVAILABLE")
+    snap = ui_snapshot.build(env)
+    assert snap["console_state"] == "ui_w_working"
+    assert snap["said"] == "buy XLK"
+
+
+def test_stt_word_loses_to_kill(env):
+    env.update(last_voice_text="buy XLK", last_error="STT UNAVAILABLE", kill_active=True)
+    snap = ui_snapshot.build(env)
+    assert snap["console_state"] == "ui_w_frozen"
+
+
+def test_heard_text_reaches_the_snapshot(env):
+    env.update(last_voice_text="buy XLK")
+    snap = ui_snapshot.build(env)
+    assert snap["said"] == "buy XLK"
+
+
 def test_vault_error_is_offline(env):
     env.update(last_error="VAULT ERROR")
     snap = ui_snapshot.build(env)

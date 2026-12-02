@@ -25,8 +25,15 @@ import time
 from datetime import date
 
 from si_console import config, outbox, rules_engine
+from si_console.errors import VaultError
 from si_console.state_store import StateStore
-from si_console.vault import TaskNote, create_task, new_task_body, update_status
+from si_console.vault import (
+    TaskNote,
+    create_task,
+    delete_note,
+    new_task_body,
+    update_status,
+)
 
 # Fixed replay dates. These are in the demo script; the price files
 # go to 2023-12-29, so both dates have 60 trading days of history.
@@ -114,24 +121,29 @@ def run(
     sleep = sleep if sleep is not None else time.sleep
     task = build_task(scenario, result)
 
-    # A fresh vault is expected. A duplicate from a previous run is
-    # harmless: reuse it and continue the script.
+    # A fresh vault is expected. A note left by a previous run in the
+    # same vault must be replaced: blocked and done are terminal, so
+    # re-queueing a done replay note would be refused, and the script
+    # would run with the state file advancing while the vault note
+    # stayed done. Delete only on a duplicate, after the new note
+    # is built: if the replacement create fails, the old note is
+    # still there.
     try:
         create_task(task)
-    except Exception:
-        pass
+    except VaultError as exc:
+        if exc.code != "duplicate_task":
+            raise
+        delete_note(task.id)
+        create_task(task)
 
     for word, status, seconds, message_id in STEPS:
         if message_id:
             outbox.publish("message", message_id, config.LANG)
         _write_state(store, task.id, word, status, scenario)
-        try:
-            if status == "queued":
-                update_status(task.id, "queued")
-            else:
-                update_status(task.id, status)
-        except Exception:
-            pass
+        if status == "queued":
+            update_status(task.id, "queued")
+        else:
+            update_status(task.id, status)
         sleep(seconds)
 
     return {"state": store.read(), "ranking": result, "task_id": task.id}

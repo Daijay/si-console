@@ -1,0 +1,32 @@
+# SI Console kiosk unit for the 5 inch mini screen. TEMPLATE: @USER@
+# and @CODE_DIR@ are filled in by deploy/install_pi.sh, which writes
+# the result to /etc/systemd/system/kiosk-mini.service. Do not copy
+# this file by hand. @CODE_DIR@ is the repo's code/ folder.
+# Starts after the bridge, because the page comes from the bridge on
+# port 8001. Restart on failure, so a Chromium crash comes back.
+# The display and the window position are env vars. The position is
+# set by this unit and can be overridden in its own env file,
+# /etc/default/si-kiosk-mini (created by install_pi.sh --kiosk). There
+# is no shared position file: one file cannot hold a per-screen value.
+# DISPLAY=:0 assumes X11. The Pi 5 Bookworm default is Wayland; for a
+# Wayland session set SI_KIOSK_OZONE_PLATFORM=wayland and
+# WAYLAND_DISPLAY in the env file, or switch the Pi to X11. Confirm
+# the session and the window placement on the real Pi.
+[Unit]
+Description=SI Console kiosk, 5 inch mini screen
+After=bridge.service
+Requires=bridge.service
+
+[Service]
+Type=simple
+User=@USER@
+WorkingDirectory=@CODE_DIR@
+Environment=DISPLAY=:0
+Environment=SI_KIOSK_POSITION=0,0
+EnvironmentFile=-/etc/default/si-kiosk-mini
+ExecStart=@CODE_DIR@/deploy/kiosk.sh mini
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=graphical.target

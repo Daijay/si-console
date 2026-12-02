@@ -76,6 +76,22 @@ class StateStore:
     def read(self) -> dict:
         return _read_json(self.path)
 
+    def read_strict(self) -> dict:
+        """Read, but raise on a corrupt file. A missing file returns
+        {} (first boot, not killed). Used by the kill check, which
+        must fail closed on corruption: a corrupt state.json that
+        said kill_active true must not read as not killed."""
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return {}
+        if not isinstance(data, dict):
+            # A valid JSON list is not a decode error, so do not
+            # raise JSONDecodeError with a made-up message. The
+            # caller treats any exception here as killed.
+            raise ValueError(f"state file {self.path} is not an object")
+        return data
+
     def write(self, state: dict) -> dict:
         state["updated"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         _write_atomic_json(self.path, state)

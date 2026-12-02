@@ -49,6 +49,7 @@ REASON_CODES = {
     "API_ERROR", "TOOL_TIMEOUT", "VAULT_WRITE_FAIL", "STUCK",
     "POWER_LOSS", "ESCALATE", "KILL_SWITCH", "CLAIM_EXPIRED",
     "CLAIM_RELEASED", "HUMAN_TIMEOUT", "VAULT_ERROR",
+    "COST_CAP_HIT", "WORKER_ESCALATE", "WORKER_ZERO_PATH",
 }
 
 TASK_DIR = "tasks"
@@ -416,15 +417,57 @@ def update_status(
     if reason_code and reason_code not in REASON_CODES:
         raise VaultError("bad_status", f"Unknown reason code: {reason_code!r}.")
     note = read_note(task_id)
+    # Blocked and done are terminal. A task blocked by a 120 s expiry,
+    # a red press or a kill, and a task already done, must not be
+    # revived by software alone: re-queueing a done task would run its
+    # tool a second time with no new green press. A same-status write
+    # (for example the green handler re-stating working) is allowed.
+    if note.status in ("blocked", "done") and status != note.status:
+        raise VaultError(
+            "bad_status",
+            f"Task {task_id} is {note.status} and cannot move to {status}.",
+            remedy="Blocked and done are terminal. Start a new task instead.",
+        )
+    old_status = note.status
     note.status = status
-    if reason_code:
+    # First reason wins. A same-status write must not rewrite the
+    # reason code: a task blocked by a kill must still say KILL_SWITCH
+    # after a later caller re-states blocked with another reason.
+    # The reason is only set on a real transition. When a reason is
+    # dropped this way, the log line says so: the caller cannot tell
+    # from the returned note alone.
+    reason_kept = note.risk_reason
+    if reason_code and status != old_status:
         note.risk_reason = reason_code
+        reason_kept = reason_code
     if approved_by:
         note.approved_by = approved_by
         note.approved_at = utcnow_iso()
-    append_log(note, f"{status} by bridge, reason {reason_code or 'none'}")
+    if reason_code and status == old_status and reason_code != note.risk_reason:
+        kept = note.risk_reason or "none"
+        append_log(note, f"{status} by bridge, kept reason {kept}, dropped {reason_code}")
+    else:
+        append_log(note, f"{status} by bridge, reason {reason_kept or 'none'}")
     write_note(note)
     return note
+
+
+def delete_note(task_id: str) -> bool:
+    """Delete a task note file. True when a file was removed.
+
+    Used by replay, which recreates its fixed-id note on every run:
+    without it a second run in the same vault would find a done note
+    that blocked and done being terminal refuses to re-queue. Not a
+    model tool: no agent can delete a note.
+    """
+    if not TASK_ID_RE.fullmatch(task_id):
+        raise VaultError("not_found", f"Invalid task id: {task_id!r}.")
+    root = _vault_root()
+    target = _resolve_target(f"{TASK_DIR}/{task_id}.md", root)
+    if not target.is_file():
+        return False
+    target.unlink()
+    return True
 
 
 def append_log(note: TaskNote, line: str) -> None:

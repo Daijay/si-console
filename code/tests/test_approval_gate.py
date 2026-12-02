@@ -93,7 +93,11 @@ def test_green_press_runs_tool_once(env, monkeypatch):
     def on_sleep():
         if not approved[0]:
             approved[0] += 1
+            # A real green press sets approved_by AND clears the
+            # request file. The coordinator only accepts an approval
+            # when its request is gone, so the simulation must do both.
             update_status("t-001", "working", approved_by="human")
+            approval.clear_request("t-001")
 
     _clock(monkeypatch, on_sleep=on_sleep)
     log: list = []
@@ -101,7 +105,9 @@ def test_green_press_runs_tool_once(env, monkeypatch):
         _call("vault_write", WRITE_ARGS), read_note("t-001"), GuardState(), log
     )
     assert log.count("ran vault_write") == 1
-    assert read_note("t-001").approved_by == "human"
+    # The approval is spent by the run: one press, one action. A
+    # later risky call on this task waits for a new press.
+    assert read_note("t-001").approved_by == ""
     assert approval.read_request() == {}
 
 
@@ -156,10 +162,19 @@ def test_kill_during_wait_aborts(env, monkeypatch):
 
 
 def test_already_approved_task_skips_the_press(env):
+    """The fast path runs when this run already approved this exact
+    tool and args. The note alone is not enough: an approval with no
+    record of which tool it was for authorises nothing, because a
+    press for one tool must never authorise a different one."""
     _task(approved_by="human")
     log: list = []
+    state = GuardState(
+        approved_by="human",
+        approved_tool="vault_write",
+        approved_args=dict(WRITE_ARGS),
+    )
     coordinator._run_one_tool_call(
-        _call("vault_write", WRITE_ARGS), read_note("t-001"), GuardState(), log
+        _call("vault_write", WRITE_ARGS), read_note("t-001"), state, log
     )
     assert log.count("ran vault_write") == 1
     assert approval.read_request() == {}
@@ -196,7 +211,10 @@ def test_run_task_green_end_to_end(env, monkeypatch):
     def on_sleep():
         if not approved[0]:
             approved[0] += 1
+            # A real green press sets approved_by AND clears the
+            # request file.
             update_status("t-001", "working", approved_by="human")
+            approval.clear_request("t-001")
 
     _clock(monkeypatch, on_sleep=on_sleep)
     result = coordinator.run_task("t-001", GuardState())

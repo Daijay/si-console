@@ -97,3 +97,18 @@ def test_kill_overrides_recorded_approval(env):
     env.update(replay_word="ui_w_approved", kill_active=True, mode="replay")
     snap = ui_snapshot.build(env)
     assert snap["console_state"] == "ui_w_frozen"
+
+
+def test_replay_runs_twice_in_the_same_vault(env):
+    """A second run in the same vault must re-run the script, not
+    silently leave the first run's done note in place. Blocked and
+    done are terminal, so the second run deletes the old note first
+    and creates a fresh one; the steps then advance it again."""
+    from si_console.vault import read_note
+
+    first = replay.run("2022", store=env, sleep=lambda _: None)
+    assert read_note("replay-2022").status == "done"
+    assert first["state"]["replay_word"] == "ui_w_done"
+    second = replay.run("2022", store=env, sleep=lambda _: None)
+    assert second["state"]["replay_word"] == "ui_w_done"
+    assert read_note("replay-2022").status == "done"

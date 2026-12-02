@@ -28,11 +28,14 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import logging
 import threading
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Optional
+
+log = logging.getLogger(__name__)
 
 from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse
@@ -121,12 +124,58 @@ def _check_home_mode() -> None:
 # logic, one second at a time, so the team can test it without
 # installing watchdog first.
 class VaultWatcher:
-    """Poll fallback watcher. 1 second poll, 200 ms settle, hash map."""
+    """Poll fallback watcher. 1 second poll, one-poll settle, hash map."""
 
     def __init__(self, vault_root: Path):
         self.root = vault_root
         self.hashes: dict[str, str] = {}
-        self.last_seen: dict[str, float] = {}
+        self._pending: dict[str, str] = {}
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def start(self) -> None:
+        """Start the poll thread. One thread, daemon, so a bridge
+        shutdown never waits on it. Idempotent: a second start is a
+        no-op, so the lifespan can call it once per process."""
+        if self._thread is not None and self._thread.is_alive():
+            return
+        self._stop.clear()
+        self._thread = threading.Thread(
+            target=self._watch_loop, name="vault-watcher", daemon=True
+        )
+        self._thread.start()
+
+    def stop(self) -> None:
+        """Stop the poll thread. Waits up to 2 s; the thread is a
+        daemon, so a stuck stop never blocks shutdown. Only clears
+        _thread when the join succeeded: if a scan is stuck past 2 s
+        the old thread is still alive, and clearing the reference
+        would let a later start() spawn a second watcher alongside
+        it."""
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout=2)
+            if not self._thread.is_alive():
+                self._thread = None
+
+    def _watch_loop(self) -> None:
+        """Poll every second. When a task note changes, copy the live
+        task into state.json so the LEDs and screens follow the vault
+        without anyone asking. A vault read failure is logged and the
+        loop continues: a transient unreadable vault must not kill
+        the watcher."""
+        while not self._stop.is_set():
+            try:
+                changed = self.scan_once()
+            except Exception as exc:  # noqa: BLE001 - the watcher must not die
+                log.warning("vault watch scan failed: %s", exc)
+                changed = []
+            if changed:
+                try:
+                    sync_task_state()
+                except Exception as exc:  # noqa: BLE001 - the watcher must not die
+                    log.warning("vault watch sync failed: %s", exc)
+            self._stop.wait(1.0)
 
     def scan_once(self) -> list[str]:
         """Scan the vault once. Returns the ids of changed task notes."""
@@ -144,12 +193,15 @@ class VaultWatcher:
             key = str(path)
             if self.hashes.get(key) == digest:
                 continue
-            # Settle: the file must be stable for 200 ms before parsing.
-            now = time.time()
-            if self.last_seen.get(key, 0) > now - 0.2 and key not in self.hashes:
-                self.last_seen[key] = now
+            # Settle: a digest seen for the first time is deferred to
+            # the next poll, so a file mid-write (or a burst of writes)
+            # is only parsed once it is stable for a full poll
+            # interval. Vault writes are atomic (tmp + os.replace), so
+            # a settled digest is a complete file.
+            if self._pending.get(key) != digest:
+                self._pending[key] = digest
                 continue
-            self.last_seen[key] = now
+            self._pending.pop(key, None)
             self.hashes[key] = digest
             changed.append(path.stem)
         return changed
@@ -189,6 +241,26 @@ class VaultWatcher:
 
 
 # --- Approval state ------------------------------------------------------
+def _approval_is_for_request(task, request: dict) -> bool:
+    """True when the note's approval was granted after this request
+    was written. approved_at is microsecond ISO (the press time);
+    requested_at is an epoch float (the request time). A press for
+    an earlier tool predates the request. Unparseable, missing or
+    naive times count as not for this request: fail closed, wait for
+    a press on this request. A datetime object (a note hand edited in
+    Obsidian can parse an unquoted timestamp as one) is handled by
+    the same helper, not by fromisoformat, which would raise
+    TypeError on it."""
+    approved = approval.approved_timestamp(task.approved_at)
+    if approved is None:
+        return False
+    try:
+        requested = float(request.get("requested_at", 0))
+    except (TypeError, ValueError):
+        return False
+    return approved > requested
+
+
 def _clear_approval_state() -> None:
     """Drop the pending approval in memory and in state.json, and
     delete the coordinator's request file. Used when a press, a kill,
@@ -244,9 +316,16 @@ def _poll_approval_locked(now: float | None = None) -> dict:
         _clear_approval_state()
         return {"status": "ignored", "note": f"TASK {task.status.upper()}"}
     if task.approved_by == "human":
-        approval.clear_request(task_id)
-        _clear_approval_state()
-        return {"status": "approved", "task_id": task_id}
+        # The approval counts only when it was granted after this
+        # request was written. A stale approval from an earlier tool
+        # must not clear the new request: the coordinator would see
+        # an empty request file and accept without a new press. When
+        # the approval predates the request, fall through to pending
+        # and wait for a press on this request.
+        if _approval_is_for_request(task, request):
+            approval.clear_request(task_id)
+            _clear_approval_state()
+            return {"status": "approved", "task_id": task_id}
     if approval.is_expired(request, now=now):
         approval.clear_request(task_id)
         _clear_approval_state()
@@ -513,12 +592,19 @@ def _start_approval_loop() -> None:
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     _start_approval_loop()
+    # The vault watcher keeps the screens and LEDs following the vault
+    # without anyone asking: an external agent or the coordinator writes
+    # a note, the watcher copies the live task into state.json within
+    # a second. It runs in a daemon thread and stops on shutdown.
+    watcher = VaultWatcher(Path(config.VAULT_PATH))
+    watcher.start()
     gpio_layer = None
     if config.GPIO_ENABLED:
         from si_console import gpio_layer as gpio_module
 
         gpio_layer = gpio_module.start()
     yield
+    watcher.stop()
     if gpio_layer is not None:
         gpio_layer.stop()
 
@@ -619,6 +705,17 @@ def release_api_task(
     _check_token(authorization)
     _check_rate_limit()
     _check_home_mode()
+    # Hold button_lock across the whole release, from the claim release
+    # through the final write_note. on_kill takes the same lock, so a
+    # kill cannot land between the re-queue and the log write and be
+    # clobbered back to queued by the stale copy. Without the lock the
+    # re-read before the log write is still a window: a kill that lands
+    # between that re-read and write_note undoes the kill.
+    with button_lock:
+        return _release_api_task_locked(task_id, body)
+
+
+def _release_api_task_locked(task_id: str, body: dict) -> dict:
     try:
         result = claim_store.release(
             task_id, body.get("agent_id", ""), body.get("claim_token", "")
@@ -626,10 +723,24 @@ def release_api_task(
     except ConsoleError as exc:
         raise HTTPException(status_code=exc.status, detail=exc.code) from None
     if result.get("released"):
+        # Re-queue first, through update_status, which re-reads the
+        # note and enforces the terminal check on a fresh copy. Never
+        # write back a copy read before the release: a kill that
+        # blocked the task while the claim was being released would
+        # be clobbered back to working, and the re-queue would then
+        # undo the kill. Only a working task is re-queued, and only
+        # a bad_status (it changed under us) is swallowed: a missing
+        # file or a write failure is a real error and must surface.
+        note = read_note(task_id)
+        if note.status == "working":
+            try:
+                update_status(task_id, "queued")
+            except VaultError as exc:
+                if exc.code != "bad_status":
+                    raise
         note = read_note(task_id)
         append_log(note, "CLAIM_RELEASED")
         write_note(note)
-        update_status(task_id, "queued")
     return result
 
 

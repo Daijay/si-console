@@ -227,6 +227,21 @@ def complete(
         return ModelReply(text=message, tier=name, provider="prewritten",
                           model="strings.json", input_tokens=0, output_tokens=0, pane=pane or "")
 
+    # Cost cap. The coordinator calls a paid API in a loop, so a daily
+    # cap limits what a fault can spend. When today's spend already
+    # reaches the cap, no model call runs: raise COST_CAP_HIT and the
+    # coordinator escalates instead of retrying. The narration tier
+    # above costs nothing, so it is checked after it returns.
+    spent = telemetry.daily_cost_usd()
+    if spent >= config.DEEPSEEK_DAILY_CAP_USD:
+        raise ModelError(
+            f"Daily cost cap reached: ${spent:.2f} of "
+            f"${config.DEEPSEEK_DAILY_CAP_USD:.2f}.",
+            remedy="Wait until tomorrow, or raise SI_DEEPSEEK_DAILY_CAP_USD.",
+            status=429,
+            code="COST_CAP_HIT",
+        )
+
     budget = max_tokens or spec["max_tokens"]
     think = thinking if thinking is not None else spec["thinking"]
     failures: list[str] = []

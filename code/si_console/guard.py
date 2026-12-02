@@ -12,7 +12,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from si_console import config
 from si_console.errors import GuardError
@@ -26,12 +26,21 @@ _SHELL_META = (";", "&", "|", "<", ">", "`", "$", "\n", "\r", "(", ")")
 @dataclass
 class GuardState:
     """The facts GUARD needs. The bridge owns kill state. The vault
-    owns approval state. GUARD reads both, writes neither."""
+    owns approval state. GUARD reads both, writes neither.
+
+    approved_tool and approved_args bind an approval to the exact
+    action the human pressed green for. A press for one tool never
+    authorises a different tool, even on the same task: a failed tool
+    leaves the approval in the note, and without the binding the
+    next tool would run on it for free.
+    """
 
     kill_active: bool = False
     approval_pending: bool = False
     approved_by: str = ""
     risk_check: str = ""
+    approved_tool: str = ""
+    approved_args: dict = field(default_factory=dict)
 
 
 def check_tool(

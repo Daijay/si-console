@@ -132,6 +132,36 @@ setImmediate(() => {
       if (!replayHtml.includes("This is a recorded run"))
         fail("replay banner is missing from the rendered mini screen");
       console.log("replay render OK: banner and recorded word reached the screen");
+
+      // Fourth pass: a heard text reaches the monitor transcript as a
+      // "you" message, and the word is VOICE OFF when STT is down.
+      snapshot.judge = null;
+      snapshot.mode = "booth";
+      snapshot.replay = "";
+      snapshot.banner = "";
+      snapshot.console_state = "ui_w_novoice";
+      snapshot.said = "buy XLK";
+      vm.runInContext(read("live.js"), ctx);
+      setImmediate(() => {
+        const voiceLive = ctx.window.STATES.live;
+        if (voiceLive.word !== "ui_w_novoice")
+          fail("VOICE OFF word was lost in the live adapter");
+        if (voiceLive.said !== "buy XLK")
+          fail("heard text was lost in the live adapter");
+        const said = (voiceLive.transcript || []).filter(
+          (m) => m.who === "you" && m.said && m.said.en === "buy XLK"
+        );
+        if (said.length !== 1)
+          fail("heard text is missing from the monitor transcript");
+        vm.runInContext(`UI.start = (render) => { captured4 = render; };`, ctx);
+        vm.runInContext(read("monitor.js"), ctx);
+        const monitorVoiceHtml = vm.runInContext(`captured4(window.STATES.live, 0)`, ctx);
+        if (!monitorVoiceHtml.includes("buy XLK"))
+          fail("heard text is missing from the rendered monitor");
+        if (!monitorVoiceHtml.includes("VOICE OFF"))
+          fail("VOICE OFF is missing from the rendered monitor");
+        console.log("voice render OK: heard text and VOICE OFF reached the screen");
+      });
     });
   });
 });

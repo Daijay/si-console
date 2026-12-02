@@ -2,12 +2,325 @@
 
 Dated log of decisions and revisions. Newest first.
 
+## 2026-12-02, loop 3: cost cap, vault watcher, worker escalation (Step 11)
+- The daily cost cap is now enforced, not just displayed. `models.complete`
+  raises COST_CAP_HIT before any slot call when today's spend (the same
+  total the screen shows, `telemetry.daily_cost_usd`) reaches
+  `DEEPSEEK_DAILY_CAP_USD` (default $5). The narration tier costs
+  nothing and is checked before the cap, so a prewritten sentence is
+  never blocked by a spend limit. The coordinator escalates at once
+  with COST_CAP_HIT: no retry, no 5 s sleep, no second model call.
+  A transient model error still gets its one retry, then API_TIMEOUT
+  as before. `dispatch_worker` catches a cap error and returns a
+  distinct "cap" status, so the coordinator escalates it with
+  COST_CAP_HIT instead of WORKER_ESCALATE.
+- The vault watcher now runs. `VaultWatcher.start` spawns a daemon
+  poll thread (1 s, idempotent); the bridge lifespan starts it after
+  the approval loop and stops it on shutdown. When task notes change,
+  the watcher calls `sync_task_state`, so the LEDs and screens follow
+  the vault without anyone asking. A scan or sync failure is logged
+  and the loop continues; it never kills the bridge.
+- A worker escalation is now visible. When `dispatch_worker` returns
+  escalate or zero_path, the coordinator blocks the task at once with
+  WORKER_ESCALATE or WORKER_ZERO_PATH and writes an escalation note,
+  instead of burning the remaining rounds on a worker that already
+  refused. The model is called once. Three new reason codes
+  (COST_CAP_HIT, WORKER_ESCALATE, WORKER_ZERO_PATH) are added to
+  `vault.REASON_CODES` and to `strings.json` (EN and ZH), so the
+  screens can render them.
+- New tests: `tests/test_loop3.py` (14): daily cost sums today only,
+  daily cost counts an evening call stamped the next UTC day, daily
+  cost counts past 500 rows, complete raises COST_CAP_HIT over the cap,
+  complete below the cap calls the slot, narration ignores the cap,
+  coordinator escalates on the cap without retry, coordinator still
+  retries other model errors, watcher start and stop, watcher scan
+  syncs a task to state.json, dispatch_worker escalate blocks the task
+  with WORKER_ESCALATE, dispatch_worker zero_path blocks with
+  WORKER_ZERO_PATH, dispatch_worker cap hit escalates with
+  COST_CAP_HIT, another tool returning status "escalate" as data does
+  not block the task.
+  `tools/demo_loop.py` gains steps 10 (cost cap) and 11 (watcher).
+  Demo loop is now 11 steps.
+- 385 tests pass (was 371 after loop 2). The push for loops 1, 2 and 3
+  is still pending Jayden's approval; nothing has been pushed.
+- Hostile review of the loop-3 diff found 3 blockers, all fixed and
+  verified with the reviewer's own repro scripts: (1) the cap was
+  blind after 16:00 local, because record() stamps ts in UTC but
+  daily_cost_usd matched a local date prefix; fixed with a UTC window
+  for the local day and one SQL aggregate (telemetry.daily_spend),
+  which the screen now reads too, so the screen and the enforcement
+  can never disagree; (2) the cap undercounted past 500 rows, because
+  daily_cost_usd summed rows(limit=500) and the screen rows(limit=200);
+  fixed by the same SQL aggregate, no row limit; (3) a worker cap hit
+  was laundered into WORKER_ESCALATE; dispatch_worker now returns a
+  distinct "cap" status and the coordinator escalates it with
+  COST_CAP_HIT. Also fixed: the watcher test no longer touches the
+  real code/state.json (temp state store in the fixture); the cap
+  tests and demo step 10 stamp UTC and include an 18:00 local evening
+  row; the worker-escalation check is gated on dispatch_worker only
+  (another tool returning status "escalate" as data cannot block a
+  task); a cap of 0 is documented as "spend nothing" in config.py and
+  .env.example; VaultWatcher.stop only clears _thread when the join
+  succeeded, so a stuck thread cannot be orphaned and doubled; the
+  watcher settle is now a real one-poll deferral (the 200 ms check
+  could never fire on a 1 s poll); demo Env.close restores
+  TELEMETRY_PATH and the cap. The reviewer also noted the cap is a
+  "stop starting new calls" gate, not a hard spend ceiling, and the
+  config comment now says so.
+
+## 2026-12-02, loop 2: push to talk, screen autostart (Step 10)
+- New `si_console/stt.py`: hold the PTT button to record (arecord on
+  the USB mic), release to transcribe and submit through the same
+  `intake.submit` as a typed command. The transcriber is provider
+  neutral; faster-whisper is the only backend, by lazy import, so a
+  missing install reports STT unavailable instead of crashing. The
+  model is cached after the first load, so a second press does not
+  reload it. The heard text is saved to `state.json` as
+  `last_voice_text`. When STT is unavailable the screen says VOICE
+  OFF (the `ui_w_novoice` sentence) and the visitor types the command
+  instead. A press while frozen does nothing, and a press during
+  transcription is dropped instead of starting a second recording.
+  The model is unpicked: the default is faster-whisper's base model,
+  a starting point, NOT a bench result. SenseVoice Small is the first
+  model to bench. The real mic and the real model are the Pi bench
+  check: nothing here has run on a Pi or a live model yet.
+- `gpio_layer.py` now binds the PTT release as well as the press, and
+  takes an injectable recorder for tests. The press edge is recorded
+  in `state.json` before the recording starts, so a failed record
+  still leaves the edge.
+- New screen autostart: `deploy/kiosk.sh` (picks the Chromium binary,
+  waits up to 60 s for the bridge to answer, opens the mini page or
+  `/ui/monitor.html` in kiosk mode) and two systemd units,
+  `systemd/kiosk-mini.service` and `systemd/kiosk-monitor.service`.
+  Both start after the bridge and restart on failure. `install_pi.sh`
+  gains `--kiosk` (install the units and write one env file per
+  screen, `/etc/default/si-kiosk-mini` and
+  `/etc/default/si-kiosk-monitor`, with the display defaults, only
+  when the file is missing) and `--kiosk --enable` (also start them).
+  The window positions are defaults that must be confirmed on the
+  real Pi: the two HDMI outputs are arranged by the Pi's display
+  settings, and the monitor default assumes the mini screen is the
+  leftmost display (800 px wide). The two-screen placement is
+  UNVERIFIED.
+- New tests: `tests/test_stt.py` (24): transcribe joins segments,
+  zh language, empty text, unknown provider, missing faster-whisper,
+  record command from config, recorder round trip, double start,
+  missing arecord, empty file deleted, submit queues a task, STT
+  unavailable shows VOICE OFF, nothing heard, no recording, unmatched
+  text refused, PTT press and release through FakeGPIO, press while
+  killed does nothing, release during start is not dropped (threaded),
+  kill before release does not transcribe, backend error is STT
+  unavailable, backend error shows VOICE OFF, outbox failure still
+  sets last_error, restart after a natural exit deletes the stale wav,
+  stop survives a stubborn process. `tests/test_kiosk.py` (11): both
+  units pass `systemd-analyze verify`, wait for the bridge, use the
+  wrapper with the right URL per screen, the script rejects a bad
+  screen and fails loudly with no Chromium, both shell scripts parse,
+  install_pi.sh has the kiosk flag, the script refuses a dead bridge,
+  the screens use separate profiles, the units have separate env
+  files. The demo loop gains step 9 (push to talk with a fake mic
+  and transcriber): 9 steps, all pass.
+- 371 tests pass (was 357 after loop 2 round 1, 332 after loop 1).
+- Round 2 (hostile review fixes): a release that lands while the
+  recorder is starting is remembered and submits, never dropped
+  (a lock plus a state machine replaces the shared boolean, which two
+  threads could both read as free); the screen word is VOICE OFF when
+  STT is down and the console is idle, the heard text is in the
+  snapshot's `said`, and the monitor's transcript shows it (the
+  outbox id alone reached no screen); each kiosk screen gets its own
+  Chromium profile, so the monitor opens its own window instead of
+  handing the URL to the mini instance and exiting 0 unsupervised;
+  kiosk.sh refuses to start when the bridge never answers; a kill
+  between press and release stops the transcription; backend errors
+  (bad model, failed download, corrupt wav) are STT unavailable, not
+  a crash; the state write for VOICE OFF happens before the outbox
+  publish, so a failing outbox cannot swallow it; a re-press after
+  arecord exits on its own deletes the stale wav, and stop() survives
+  a process that will not die; each unit sources its own env file
+  (`/etc/default/si-kiosk-mini`, `/etc/default/si-kiosk-monitor`), not
+  one shared file that cannot hold a per-screen position; `--enable`
+  starts installed kiosk units even without `--kiosk`, and `--kiosk
+  --enable` refuses when no Chromium is installed; the STT env names
+  are read by `config.py`, so the `.env.example` header is true again.
+  The Wayland question is not solved: the units assume X11
+  (`DISPLAY=:0`), the Pi 5 Bookworm default is Wayland, and
+  `SI_KIOSK_OZONE_PLATFORM` plus `WAYLAND_DISPLAY` are the escape
+  hatch. Confirm the session and the window placement on the real Pi.
+- Rebased onto the trimmed booth build (commit f858726, Dec 2):
+  Christopher cut PTT, the language toggle and voice to remove
+  delivery risk (`SI_PTT_ENABLED`, `SI_LANG_TOGGLE_ENABLED`,
+  `SI_VOICE_ENABLED`, all off by default) and switched the LED driver
+  from a ULN2003AN to six IRLZ44N MOSFETs (GPIO HIGH still turns the
+  LED on, no pin change). The STT code from this loop is kept, not
+  deleted: the GPIO layer binds the PTT button only when
+  `SI_PTT_ENABLED=1`, `speak_sentence` returns `voice_disabled` when
+  voice is off, and the bridge drains stale speech events. The tests
+  and the demo enable the PTT and toggle flags explicitly. The loop-1
+  approval hardening and the loop-2 STT/kiosk work are unchanged by
+  the rebase; the only new code from the trimmed build is the enable
+  flags, the MOSFET driver label, `smoke --minimal`, and
+  `bom/BOM_MINIMAL.csv`.
+- Limit: software under fake pins, a fake mic and a fake transcriber.
+  The Pi bench check (real mic, real faster-whisper model, real
+  Chromium on both screens) is still required. Cost cap enforcement
+  and the vault watcher start are still open (loop 3).
+
 ## 2026-12-02, trimmed parts list and MOSFET LED driver
 - The ULN2003AN was replaced by six IRLZ44N logic-level N-channel MOSFETs, one per LED. Both switch the LED low side and GPIO HIGH still turns it on, so no GPIO or pin change was needed. `config.LED_DRIVER` labels the driver for the smoke check only; no code branches on it.
 - PTT, the language toggle and voice hardware were cut to remove delivery risk. `PTT_ENABLED`, `LANG_TOGGLE_ENABLED` and `VOICE_ENABLED` are off by default: the GPIO layer binds only green, red and kill, `speak_sentence` returns `voice_disabled` without queueing, and the bridge drains stale speech events without writing them to state. Typed intake remains the input path.
 - Added `python -m si_console.smoke --minimal`: checks replay CSVs, GPIO config and strings with no network and no model calls.
 - Added `bom/BOM_MINIMAL.csv` for the parts actually being built; `BOM.csv` stays unchanged as the funding record. Voice parts are deferred until an STT model is chosen, not cancelled.
 - Updated the pin map and README for the MOSFET wiring. 364 tests pass (was 356).
+
+## 2026-12-02, loop 1: signal can finish, watchdog runs, demo loop (Step 9)
+- **Real bug fixed:** `tool_runtime.update_task_status` returned the
+  `TaskNote` object in its result dict, and the coordinator logs every
+  tool result with `json.dumps`. The loop crashed with TypeError, so no
+  task could ever be marked done through the coordinator: serve_forever
+  caught it as a generic failure and blocked the task instead. The body
+  now returns plain strings (new_status, reason). Found by the new
+  end-to-end script, not by inspection.
+- Signal role may now call `update_task_status` (`tools.py`). Without it
+  a signal agent could never mark its own task done and escalated at the
+  round limit. Done on an order task still needs a green press for every
+  role (tag_for_status), and signal still may not run shell commands or
+  make slides.
+- `serve_forever` now calls `stuck_watchdog` every 30 s. The watchdog
+  existed and was tested directly, but the service loop never invoked
+  it, so a task stuck in working stayed working forever. A watchdog
+  failure is logged, never fatal to the loop. It is skipped while
+  killed: the bridge already blocks every working task when the kill
+  flips, and a watchdog write mid-freeze would race it for the reason
+  code. The watchdog also re-checks kill state before each write, so
+  a kill landing mid-sweep wins deterministically.
+- **Hostile review fixes, round 2 (2 blockers):** an approval is now
+  bound to the exact action it was granted for, not just the task.
+  `GuardState` carries approved_tool and approved_args, set by
+  `_await_approval` when a press resolves the request and checked by
+  the fast path. `_await_approval` only accepts an approval when its
+  own request file is gone, so a press for an earlier tool that then
+  failed cannot satisfy a later request. A failed tool does not spend
+  the approval, so the same call may be retried, but no other call
+  may use it. `vault_write` to a task note is refused outright, own
+  or foreign: the resolved path is checked, so a symlink, ./, .. or
+  backslash spelling cannot smuggle it past the guard. Task notes are
+  changed only through `update_task_status` and `create_task_note`.
+  Creating a child task is allowed, acting for it is not.
+- **Hostile review fixes, round 2 (should-fix):** blocked and done
+  stay terminal, and a same-status write no longer rewrites the
+  reason code (first reason wins: a kill stays KILL_SWITCH).
+  `_escalate` returns early on a done task and skips the status
+  write on an already-blocked one. The bridge claim-release only
+  re-queues a working task and only swallows bad_status; other vault
+  errors surface. The coordinator re-checks kill state and the note
+  status right before running a NEEDS APPROVAL tool. A failed spend
+  write retries the log record once, so a retry can see the tool
+  already ran (round 5 changes what it raises: see below).
+  A non-plain tool result is flagged in the log instead of silently
+  stringified. Replay deletes its old note and recreates it, so a
+  second run in the same vault re-runs the script instead of leaving
+  the first run's done note in place, and the broad except around its
+  status steps is gone.
+- **Hostile review fixes, round 3 (2 blockers):** the bridge poll no
+  longer treats any approval as granted: it only reports approved
+  when approved_at is after the request's requested_at, so a stale
+  approval predating the new request leaves it pending and does not
+  clear it. And `_await_approval` clears any stale approval and
+  re-reads the note fresh before publishing a new request, so a
+  press for an earlier tool that then failed can never satisfy a
+  later request. The claim-release endpoint re-queues through
+  update_status first and only then re-reads and appends the
+  CLAIM_RELEASED log, so it never writes back a stale copy that
+  would clobber a kill block that landed while the claim was being
+  released.
+- **Hostile review fixes, round 3 (should-fix):** the kill check now
+  runs before every tool call, not only NEEDS APPROVAL ones, so a
+  kill landing mid-round stops SAFE tools that create tasks or
+  publish messages too. `_killed_in_store` now fails closed on a
+  corrupt state.json: StateStore gained read_strict, which raises on
+  corrupt JSON (a missing file is still not killed, first boot).
+  VaultError can no longer escape run_task: the three unguarded
+  sites (the except handler's write, the post-round re-read,
+  _escalate's re-read) are wrapped, and a VaultError fails fast with
+  VAULT_ERROR instead of burning rounds on a broken vault.
+  `_escalate` returns done True for a done task and the note's own
+  reason for an already-blocked one. A failed spend write now
+  retries the log record once, so a retry can see the tool already
+  ran; dispatch_worker is the one non-idempotent tool and a retry
+  after a spend failure could still double-spend, flagged for
+  Christopher. A same-status reason drop is now visible in the note
+  log. Replay deletes the old note only on a duplicate, after the
+  new note is built, so a failed replacement cannot lose the old
+  one. Non-plain tool results catch ValueError as well as TypeError
+  and the warning goes into the note log too.
+- **Hostile review fixes, round 4 (1 blocker):** the claim-release
+  endpoint now holds `button_lock` across the whole handler, from
+  the claim release through the final log write. `on_kill` takes
+  the same lock, so a kill cannot land between the re-queue and
+  the log write and be clobbered back to queued by the stale copy.
+  The re-read before the log write alone was still a window.
+- **Hostile review fixes, round 4 (should-fix):** `_await_approval`
+  now publishes the request first, then re-reads and clears a stale
+  approval only when approved_at is older than the just-written
+  requested_at. A press that lands after the request has an
+  approved_at newer than requested_at and is kept. A shared helper,
+  `approval.approved_timestamp`, parses the press time: it accepts
+  an ISO string or a datetime object and rejects naive, unparseable
+  or wrong-typed values as stale, which fails closed. The spend
+  retry now clears approved_by and approved_at too, so a tool that
+  already ran does not leave a live approval behind. A failed spend
+  write now raises VaultError, not ToolError, so run_task fails fast
+  with VAULT_ERROR instead of burning the remaining rounds (and
+  model calls) on a vault that will fail the same way every round.
+  The VaultError return path first re-reads the note and reports
+  the note's own blocked or done reason when present, not
+  VAULT_ERROR. `read_strict` raises ValueError with a clear message
+  for a non-dict state file, and `_killed_in_store` logs the
+  corrupt-file exception with its path once. `_escalate` wraps its
+  update_status: a bad_status (the bridge blocked the task between
+  the read and the update) falls through to the escalation note
+  with the note's own reason. A circular tool result no longer
+  re-raises from the fallback: it falls back to repr. The
+  dropped-reason log line says "kept reason none" when the old
+  reason is empty. Not done: binding the approval to a unique
+  request id instead of comparing wall-clock timestamps. That needs
+  a new note field recorded by the bridge on green press, a schema
+  change across vault, bridge and coordinator that Christopher owns.
+  The timestamp comparison stays the stale-approval defense; the
+  risk is a backward clock step making a stale approval look fresh,
+  which on one Pi with NTP would need to be minutes long.
+- New tests: `tests/test_signal_status.py` (3), `tests/test_watchdog_loop.py` (2),
+  `tests/test_safety_guards.py` (18): foreign task id, foreign dispatch,
+  foreign and own task-note write, path spellings and symlink, terminal
+  blocked/done, first reason wins, second risky call needs a second
+  press, stale approval authorises nothing, note approval without a
+  binding authorises nothing, stale approval with the live bridge
+  poll, stale approval cleared on publish, press after the request
+  kept, approved timestamp rejects untrusted values, bridge poll
+  ignores a stale approval, fast path earned through _await_approval
+  and no new request written for the retries, blocked-task release
+  stays blocked with the CLAIM_RELEASED log line, release after a
+  real kill returns not released, watchdog skipped while killed,
+  watchdog stops mid-sweep when the kill lands. Plus a replay-twice
+  test in `tests/test_replay.py`.
+  Three approval-gate tests were updated for the deliberate behaviour
+  changes, not weakened: the green-press simulations now clear the
+  request file the way a real press does, and the already-approved
+  test sets the state binding the fast path now requires. The timeout
+  test writes to a log path instead of a foreign task note, which the
+  guard now rejects before any wait. The second-press and
+  stale-approval hooks now approve exactly one request each (once
+  flag).
+- Corrected stale claims: `code/README.md` said the coordinator loop
+  did not call worker dispatch yet; it has since Dec 1. The Dec 1
+  CHANGELOG line said 356 tests pass; a fresh run on main as fetched
+  collects 308, and the 48-test gap did not reproduce after probing
+  38 candidate test filenames (only `tests/test_websearch.py` was
+  missing from the fetch). 332 tests pass after this loop.
+- Limit: software under fake pins and a mocked model. The Pi bench
+  check and the real-loop run with a stand-in model are still required
+  before `SI_GPIO_ENABLED=1`. Speech to text, screen autostart, cost
+  cap enforcement and the vault watcher start are still open.
 
 ## 2026-12-01, stress and freeze pass (Step 8)
 - **Real bug fixed:** `on_green_press` had no lock. Eight simultaneous presses all returned "approved" and would each have released the same task. `button_lock` now serializes green, red, kill and `poll_approval`, so one press has exactly one effect whether it comes from GPIO, the poll loop or the API.

@@ -78,6 +78,11 @@ DEEPSEEK_MODEL = os.getenv("DEEPSEEK_MODEL", "").strip()
 # in USD limits what a fault can spend. The value of 5 is an estimate.
 # When the cap is hit, the coordinator stops calling DeepSeek, logs
 # COST_CAP_HIT, and the bridge shows it on screen. No silent loop.
+# The cap is a "stop starting new calls" gate, not a hard spend
+# ceiling: a single call can overshoot it by its own cost. A cap of 0
+# means spend nothing: every paid call is refused with COST_CAP_HIT.
+# There is no "no cap" value; leave the default if the cap should not
+# bind. The narration tier costs nothing and is never capped.
 DEEPSEEK_DAILY_CAP_USD = float(os.getenv("SI_DEEPSEEK_DAILY_CAP_USD", "5.0"))
 DEEPSEEK_MAX_TOKENS = int(os.getenv("SI_DEEPSEEK_MAX_TOKENS", "2000"))
 DEEPSEEK_TIMEOUT_SECONDS = int(os.getenv("SI_DEEPSEEK_TIMEOUT_SECONDS", "30"))
@@ -101,6 +106,10 @@ GPIO_ENABLED = os.getenv("SI_GPIO_ENABLED", "").strip().lower() in ("1", "true",
 # The trimmed booth build has no push-to-talk button, language toggle
 # or voice parts. They are off by default so a missing part cannot stop
 # startup. The typed intake path and the prewritten screens stay live.
+# When SI_PTT_ENABLED=1, the GPIO layer binds the PTT button and the
+# STT pipeline below (si_console/stt.py) runs; the STT code is kept,
+# not deleted, so voice is deferred until an STT model is chosen, not
+# cancelled.
 PTT_ENABLED = os.getenv("SI_PTT_ENABLED", "").strip().lower() in ("1", "true", "yes")
 LANG_TOGGLE_ENABLED = os.getenv("SI_LANG_TOGGLE_ENABLED", "").strip().lower() in (
     "1", "true", "yes"
@@ -115,6 +124,22 @@ VOICE_ENABLED = os.getenv("SI_VOICE_ENABLED", "").strip().lower() in (
 # The value is documentation and a smoke-check label only. No GPIO
 # logic branches on it: polarity is identical.
 LED_DRIVER = os.getenv("SI_LED_DRIVER", "mosfet").strip().lower()
+
+# --- Push to talk (STT) ---------------------------------------------------
+# Hold-to-record on the PTT button. faster-whisper is the default
+# provider (local, works in China); the model id is NOT a bench
+# result. The bench test picks the STT model, and only then does the
+# choice belong in .env. Voice deps are not in requirements.txt for
+# the same reason: installed only after the bench test picks one.
+# A bad SI_STT_MAX_SECONDS falls back to 30 instead of failing the
+# import: a typo must not stop the console from starting.
+STT_PROVIDER = os.getenv("SI_STT_PROVIDER", "faster-whisper").strip()
+STT_MODEL = os.getenv("SI_STT_MODEL", "base").strip()
+STT_MIC = os.getenv("SI_STT_MIC", "default").strip()
+try:
+    STT_MAX_SECONDS = int(os.getenv("SI_STT_MAX_SECONDS", "30"))
+except ValueError:
+    STT_MAX_SECONDS = 30
 
 # --- Bridge API ----------------------------------------------------------
 # One token for external agents. A long random string, made at build time.

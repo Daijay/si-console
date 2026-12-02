@@ -19,7 +19,7 @@ import threading
 import time
 from pathlib import Path
 
-from si_console import bridge, config
+from si_console import bridge, config, stt
 from si_console.gpio_map import (
     BUTTON_LEDS,
     DEBOUNCE_SECONDS,
@@ -173,6 +173,7 @@ class GPIOLayer:
         handlers=None,
         store: StateStore | None = None,
         render_seconds: float = 0.1,
+        recorder: stt.Recorder | None = None,
     ):
         self.gpio = backend
         self.handlers = handlers or {
@@ -181,6 +182,16 @@ class GPIOLayer:
         }
         self.store = store or StateStore()
         self.render_seconds = render_seconds
+        self.recorder = recorder or stt.Recorder()
+        # PTT state machine, guarded by a lock (not a boolean): gpiozero
+        # fires when_pressed and when_released on separate threads, and
+        # two threads can both read a boolean False before either sets
+        # it. States: idle, starting (recorder spawning), recording,
+        # transcribing. A release that lands while starting sets
+        # _ptt_release_pending, so it is never dropped silently.
+        self._ptt_lock = threading.Lock()
+        self._ptt_state = "idle"
+        self._ptt_release_pending = False
         self._leds: dict[str, object] = {}
         self._buttons: dict[str, object] = {}
         self._threads: list[threading.Thread] = []
@@ -194,6 +205,12 @@ class GPIOLayer:
 
     def stop(self) -> None:
         self._stop.set()
+        # Stop a recording in progress: a bridge death mid-record must
+        # not orphan arecord until its cap, or leak the wav file.
+        try:
+            self.recorder.stop()
+        except Exception as exc:  # noqa: BLE001 - stop must not fail
+            log.warning("PTT recorder stop failed: %s", exc)
         for thread in self._threads:
             thread.join(timeout=2)
         for led in self._leds.values():
@@ -228,6 +245,7 @@ class GPIOLayer:
         if config.PTT_ENABLED:
             self._buttons["ptt"] = make(PTT_BUTTON, DEBOUNCE_SECONDS)
             self._buttons["ptt"].when_pressed = self._on_ptt
+            self._buttons["ptt"].when_released = self._on_ptt_release
         if config.LANG_TOGGLE_ENABLED:
             self._buttons["lang"] = make(LANG_TOGGLE, DEBOUNCE_SECONDS)
             self._buttons["lang"].when_pressed = self._on_lang
@@ -255,15 +273,98 @@ class GPIOLayer:
         self._counted("red", self.handlers["red"])
 
     def _on_ptt(self) -> None:
-        """PTT has no audio path yet. Record the edge in state.json;
-        STT is Step 5 and will consume it."""
+        """Hold to talk. Press starts the recording; release stops it
+        and submits the transcription as a typed command. While the
+        console is frozen, a press does nothing: voice proposes, and
+        a frozen console takes no proposals. A missing arecord is
+        reported on the screen, not a crash: the visitor types the
+        command instead. A press while transcribing is dropped and
+        logged: the last hold is still being transcribed, and starting
+        a second recording over it would mix the audio."""
+        with self._ptt_lock:
+            if self._ptt_state == "transcribing":
+                log.info("PTT press dropped: still transcribing the last hold")
+                return
+            if self._ptt_state != "idle":
+                return
+            self._ptt_state = "starting"
+        # Start outside the lock: it writes state.json and spawns arecord.
+        started = self._start_recording()
+        submit = False
+        with self._ptt_lock:
+            if not started:
+                self._ptt_state = "idle"
+                self._ptt_release_pending = False
+                return
+            if self._ptt_release_pending:
+                # The release landed while the recorder was starting.
+                # Stop and submit now; a release is never dropped
+                # silently, or arecord runs to its cap and the next
+                # hold submits stale audio.
+                self._ptt_release_pending = False
+                self._ptt_state = "transcribing"
+                submit = True
+            else:
+                self._ptt_state = "recording"
+        if submit:
+            self._submit_recording()
+
+    def _start_recording(self) -> bool:
+        """Start the recorder. True when a recording is running, False
+        when it refused (frozen) or failed (no arecord). The press edge
+        is recorded first: the press happened even if the recording
+        below fails, and the edge is what the test and the screens
+        watch for."""
+        state = self.store.read()
+        if state.get("kill_active") or state.get("resume_required"):
+            return False
         self.store.update(last_ptt_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
+        try:
+            self.recorder.start()
+        except stt.STTUnavailable as exc:
+            from si_console import outbox
+
+            log.warning("PTT record failed: %s", exc)
+            lang = state.get("lang") or config.LANG
+            # The state write is the feedback that must not depend on
+            # the outbox write: set last_error first, then publish
+            # inside a guard, so a failing outbox cannot swallow it.
+            self.store.update(last_error="STT UNAVAILABLE")
+            try:
+                outbox.publish("message", "ui_w_novoice", lang)
+            except Exception as pub_exc:  # noqa: BLE001 - the state already says it
+                log.warning("VOICE OFF publish failed: %s", pub_exc)
+            return False
+        return True
+
+    def _on_ptt_release(self) -> None:
+        """Release: stop and submit. If the recorder is still starting,
+        remember the release so the press handler submits once the
+        recorder exists. If nothing is recording, ignore (an orphan
+        release)."""
+        with self._ptt_lock:
+            if self._ptt_state == "starting":
+                self._ptt_release_pending = True
+                return
+            if self._ptt_state != "recording":
+                return
+            self._ptt_state = "transcribing"
+        self._submit_recording()
+
+    def _submit_recording(self) -> None:
+        """Stop the recorder, transcribe, submit. The state returns to
+        idle when done, so the next press is accepted."""
+        try:
+            result = stt.submit_recording(self.recorder, self.store)
+            log.info("PTT result: %s", result.get("status"))
+        except Exception as exc:  # noqa: BLE001 - a voice failure must not kill the service
+            log.warning("PTT submit failed: %s", exc)
+        finally:
+            with self._ptt_lock:
+                self._ptt_state = "idle"
 
     def _on_lang(self) -> None:
-        """The switch position is the language: open EN, closed ZH.
-        Only called when the optional toggle is enabled."""
-        if "lang" not in self._buttons:
-            return
+        """The switch position is the language: open EN, closed ZH."""
         new = "zh" if self._buttons["lang"].is_pressed else "en"
         config.LANG = new
         # The backend hook is for a hardware-side effect only (it does

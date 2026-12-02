@@ -134,6 +134,13 @@ def run_task(task_id: str, guard_state: GuardState, pane: str | None = None) -> 
     if guard_state.kill_active:
         return LoopResult(task_id, False, 0, "KILL_SWITCH")
     task = read_note(task_id)
+    # The GuardState is shared across tasks in serve_forever. Reset
+    # the approval state here so a green press for the previous task
+    # can never authorise a risky call on this one.
+    guard_state.approval_pending = False
+    guard_state.approved_by = ""
+    guard_state.approved_tool = ""
+    guard_state.approved_args = {}
     chain = list_tasks()[:5]
     context = build_context(chain, current=task)
     messages = context.text
@@ -164,6 +171,12 @@ def run_task(task_id: str, guard_state: GuardState, pane: str | None = None) -> 
             # One retry, then block. Do not retry forever. In booth
             # mode the recorded fallback takes over after this.
             log_lines.append(f"round {rounds} API error: {exc.code}")
+            if exc.code == "COST_CAP_HIT":
+                # The daily cap is hit: retrying would hit it again
+                # and burn rounds. Escalate at once with the cap
+                # reason, so the human sees COST_CAP_HIT, not a
+                # generic API timeout after three wasted rounds.
+                return _escalate(task, rounds, "COST_CAP_HIT", log_lines)
             if rounds < config.ROUND_LIMIT:
                 time.sleep(5)
                 continue
@@ -189,13 +202,65 @@ def run_task(task_id: str, guard_state: GuardState, pane: str | None = None) -> 
             return _escalate(task, rounds, "BAD_OUTPUT", log_lines)
         try:
             for call in reply.tool_calls:
-                _run_one_tool_call(call, task, guard_state, log_lines)
-        except (ToolError, GuardError) as exc:
+                result = _run_one_tool_call(call, task, guard_state, log_lines)
+                # Only dispatch_worker can escalate a task: it is the
+                # one tool whose result is a worker verdict, not data.
+                # Any other tool returning a dict with status
+                # "escalate" as data must not block the task.
+                if call.get("function", {}).get("name") != "dispatch_worker":
+                    continue
+                # A worker that escalates (or has no $0 path) is not a
+                # result the model can fix in the next round: the
+                # worker already said it cannot do the task. Escalate
+                # the task at once, with a visible vault note and the
+                # reason on screen, instead of burning the remaining
+                # rounds and model calls on a worker that already
+                # refused. A worker that hits the cost cap escalates
+                # with COST_CAP_HIT, not WORKER_ESCALATE, so the human
+                # sees the cap. The detail is in the note log.
+                if isinstance(result, dict) and result.get("status") in (
+                    "escalate",
+                    "zero_path",
+                    "cap",
+                ):
+                    if result["status"] == "cap":
+                        reason = "COST_CAP_HIT"
+                    elif result["status"] == "escalate":
+                        reason = "WORKER_ESCALATE"
+                    else:
+                        reason = "WORKER_ZERO_PATH"
+                    log_lines.append(f"worker {result['status']}: {result.get('detail', '')}")
+                    return _escalate(task, rounds, reason, log_lines)
+        except (ToolError, GuardError, VaultError) as exc:
             # A GUARD block is a rejected reply, same as a bad tool
             # call. It must never crash the loop. A blocked tool
             # call discards the whole reply, logs the reason, and
             # the loop continues or escalates at the round limit.
+            # A VaultError is a rejected round the same way: it must
+            # never escape run_task. But a broken vault fails the
+            # same way every round, so do not call the model again
+            # and burn the round limit: fail fast.
             log_lines.append(f"round {rounds} rejected: {exc.code}")
+            if isinstance(exc, VaultError):
+                # Fail fast, but report the note's own state first
+                # when it is blocked or done: a task the bridge
+                # blocked (kill, reject, timeout) while the vault
+                # failed should report its real reason, not
+                # VAULT_ERROR. The re-read is best effort: a broken
+                # vault usually fails it too.
+                try:
+                    current = read_note(task_id)
+                except VaultError:
+                    current = None
+                if current is not None and current.status in ("blocked", "done"):
+                    return LoopResult(
+                        task_id,
+                        current.status == "done",
+                        rounds,
+                        current.risk_reason,
+                        log_lines,
+                    )
+                return LoopResult(task_id, False, rounds, "VAULT_ERROR", log_lines)
             # Re-read first: the bridge may have written a green press
             # or a kill block since this copy was read.
             try:
@@ -203,7 +268,10 @@ def run_task(task_id: str, guard_state: GuardState, pane: str | None = None) -> 
             except VaultError:
                 return LoopResult(task_id, False, rounds, "VAULT_ERROR", log_lines)
             append_log(task, f"round {rounds} rejected {exc.code}")
-            write_note(task)
+            try:
+                write_note(task)
+            except VaultError:
+                return LoopResult(task_id, False, rounds, "VAULT_ERROR", log_lines)
             if task.status == "blocked":
                 return LoopResult(task_id, False, rounds, task.risk_reason, log_lines)
             if rounds >= config.ROUND_LIMIT:
@@ -215,7 +283,10 @@ def run_task(task_id: str, guard_state: GuardState, pane: str | None = None) -> 
         # message list and append tool results to it, so the model can
         # see what its last call returned.
         messages += "\n" + "\n".join(log_lines[-3:])
-        task = read_note(task_id)
+        try:
+            task = read_note(task_id)
+        except VaultError:
+            return LoopResult(task_id, False, rounds, "VAULT_ERROR", log_lines)
         if task.status == "done":
             return LoopResult(task_id, True, rounds, "", log_lines)
         if task.status == "blocked":
@@ -241,12 +312,33 @@ def _await_approval(
     """
     command = approval.command_for(name, args)
     try:
-        # Log first, then publish the request. If the file were written
-        # first, a very fast green press could land between the two
-        # writes and be overwritten by the stale note below.
-        append_log(task, f"approval requested for {name}: {command}")
-        write_note(task)
-        approval.write_request(task.id, name, args, command)
+        # Publish the request first. A press that lands after this
+        # point is for this request and must never be cleared. Then
+        # re-read fresh and clear a stale approval: a press for an
+        # earlier tool that then failed leaves approved_by in the
+        # note, and without the clear the bridge poll would treat it
+        # as a granted request and the coordinator would accept
+        # without a new press. The comparison uses approved_at
+        # against the requested_at just written: a press after the
+        # request has an approved_at newer than requested_at and is
+        # kept. Unparseable, missing or naive approved_at counts as
+        # stale and is cleared, which fails closed. The re-read is
+        # fresh, so writing the note back cannot clobber a kill
+        # block that landed before it; the poll loop below handles
+        # a blocked or done task.
+        request = approval.write_request(task.id, name, args, command)
+        current = read_note(task.id)
+        if current.approved_by == "human":
+            approved_ts = approval.approved_timestamp(current.approved_at)
+            try:
+                requested_ts = float(request.get("requested_at"))
+            except (TypeError, ValueError):
+                requested_ts = 0
+            if approved_ts is None or requested_ts == 0 or approved_ts <= requested_ts:
+                current.approved_by = ""
+                current.approved_at = ""
+        append_log(current, f"approval requested for {name}: {command}")
+        write_note(current)
     except Exception:
         approval.clear_request(task.id)
         return "error"
@@ -268,10 +360,26 @@ def _await_approval(
                 return "timeout"
             return "rejected"
         if current.approved_by == "human" and current.status == "working":
-            approval.clear_request(task.id)
-            state.approval_pending = True
-            state.approved_by = "human"
-            return "approved"
+            # The approval counts only when our request is gone: the
+            # bridge clears it when a green press resolves it. A note
+            # that already said approved before we asked (for example
+            # a press for an earlier tool that then failed) must not
+            # satisfy this request. Without this check a failed tool
+            # would leave its approval reusable for a different tool.
+            # When the request is still pending, fall through to the
+            # deadline check and the sleep below: keep waiting for a
+            # press on this request.
+            if not approval.read_request():
+                approval.clear_request(task.id)
+                state.approval_pending = True
+                state.approved_by = "human"
+                # Bind the approval to this exact action. The fast
+                # path in _run_one_tool_call checks this binding, so
+                # a retry of the same call may use it but a different
+                # call may not.
+                state.approved_tool = name
+                state.approved_args = args
+                return "approved"
         if _monotonic() >= deadline:
             approval.clear_request(task.id)
             try:
@@ -282,13 +390,41 @@ def _await_approval(
         _sleep(approval.POLL_SECONDS)
 
 
-def _run_one_tool_call(call: dict, task: TaskNote, state: GuardState, log: list) -> None:
+def _is_task_note_write(path: str) -> bool:
+    """True when the path resolves to a file under the vault tasks/ dir.
+
+    Resolved, not string-matched: a symlink from log/ to tasks/, or a
+    spelling with ./, .. or backslashes, must not smuggle a task-note
+    write past the guard. A task note written this way would bypass
+    update_status, its terminal check, and the approval tag, so a
+    write the human approved as a file edit could set the status to
+    done, or change the ticker, amount and proposal, without a press
+    for that action. Task notes are changed only through
+    update_task_status and create_task_note.
+    """
+    from pathlib import Path
+
+    from si_console.vault import resolve_note
+
+    try:
+        resolved = resolve_note(path)
+        root = Path(config.VAULT_PATH).resolve()
+        rel = resolved.relative_to(root)
+    except (VaultError, ValueError):
+        # Unresolvable here: the body's own resolve rejects it.
+        return False
+    return bool(rel.parts) and rel.parts[0] == "tasks"
+
+
+def _run_one_tool_call(call: dict, task: TaskNote, state: GuardState, log: list) -> dict | None:
     """Validate one tool call, check it with GUARD, then run it.
 
     This is a skeleton dispatcher. Each branch is short on purpose.
     The real build fills in the tool bodies. The validation, the
     approval wait and the GUARD check are the parts that must not
-    change shape.
+    change shape. Returns the tool result dict, or None when the call
+    did not run (approval refused, killed, or the task went away):
+    run_task uses it to spot a worker escalation.
     """
     func = call.get("function", {})
     name = func.get("name", "")
@@ -297,6 +433,28 @@ def _run_one_tool_call(call: dict, task: TaskNote, state: GuardState, log: list)
     except json.JSONDecodeError:
         raise ToolError("BAD_JSON", "Tool arguments are not valid JSON.") from None
     validate_tool_call(name, args)
+    # An agent may only act on its own task. The body runs on
+    # args["task_id"], while GUARD and the approval request are bound
+    # to the loop task. Without this check a task could finish, block
+    # or re-queue another agent's task, and a green press for this
+    # task would authorise an action on that one. Re-queueing a done
+    # task would run its tool a second time with no new press.
+    # Creating a child task is allowed (create_task_note), but acting
+    # for it is not: the child runs on its own when the coordinator
+    # picks it up.
+    if name in ("update_task_status", "dispatch_worker"):
+        if args.get("task_id") != task.id:
+            raise GuardError(
+                "GUARD_BLOCK",
+                "A task may only change its own status or dispatch its own work.",
+                remedy="Use the running task id.",
+            )
+    if name == "vault_write" and _is_task_note_write(args.get("path", "")):
+        raise GuardError(
+            "GUARD_BLOCK",
+            "Task notes are changed only through update_task_status and create_task_note, never by vault_write.",
+            remedy="Use update_task_status for status, or write a non-task path.",
+        )
     # The tag depends on the call, not only the tool: done on an order
     # task needs approval even though update_task_status is SAFE.
     tag = effective_tag(name, args)
@@ -316,9 +474,19 @@ def _run_one_tool_call(call: dict, task: TaskNote, state: GuardState, log: list)
         if current.status in ("blocked", "done"):
             log.append(f"not run {name}: task {current.status}")
             return
-        if current.approved_by == "human" and current.status == "working":
-            # One green press approves one task. A later risky call on
-            # the same approved task runs without a second press.
+        # Fast path: the note still carries an unconsumed approval for
+        # this task, but only for the exact action it was granted for.
+        # The binding is set by _await_approval in this run; a note
+        # that says approved with no binding (for example a press for
+        # an earlier tool that then failed) authorises nothing, and
+        # the call falls through to a new request below.
+        fast_path = (
+            current.approved_by == "human"
+            and current.status == "working"
+            and state.approved_tool == name
+            and state.approved_args == args
+        )
+        if fast_path:
             state.approved_by = "human"
             state.approval_pending = True
         else:
@@ -346,6 +514,25 @@ def _run_one_tool_call(call: dict, task: TaskNote, state: GuardState, log: list)
                 write_note(latest)
                 return
     check_tool(name, tag, task.agent, tool_names_for_role(task.agent), state, task)
+    # Re-check kill right before the run, for every tool: a kill can
+    # land mid-round, and state.kill_active is only refreshed at the
+    # round top. A killed console runs nothing, not even SAFE tools
+    # that create tasks or publish messages.
+    if _killed_in_store():
+        log.append(f"not run {name}: killed")
+        return
+    if tag == "NEEDS APPROVAL":
+        # Re-check the note status too: the bridge blocks the note
+        # when the kill flips. Do not run a risky tool on a task that
+        # is no longer working.
+        try:
+            fresh = read_note(task.id)
+        except VaultError:
+            log.append(f"not run {name}: task unreadable")
+            return
+        if fresh.status in ("blocked", "done"):
+            log.append(f"not run {name}: task {fresh.status} after approval")
+            return
     # Now the tool actually runs. Validation, GUARD and approval are
     # already done, so the body does no policy of its own. A body
     # failure is a rejected round, not a crash: the loop can retry or
@@ -360,6 +547,18 @@ def _run_one_tool_call(call: dict, task: TaskNote, state: GuardState, log: list)
         log.append(f"tool {name} failed: TOOL_ERROR")
         raise ToolError("TOOL_ERROR", f"Tool {name} failed: {exc}") from None
     log.append(f"ran {name}")
+    # One press, one action. The approval that authorised this call is
+    # spent: clear it from the note and from this loop's state, so a
+    # later risky call waits for a new press. This supersedes the Nov 28
+    # decision "one green press approves one task". A failed tool call
+    # does not spend the approval: the action did not run, so a retry
+    # of the same call in a later round may use it, but no other call
+    # may, because the binding still names this tool and args.
+    if tag == "NEEDS APPROVAL":
+        state.approved_by = ""
+        state.approval_pending = False
+        state.approved_tool = ""
+        state.approved_args = {}
     # Re-read before writing: the bridge may have changed approved_by
     # or status while the approval was pending. A stale write here
     # would clobber the green press.
@@ -367,8 +566,58 @@ def _run_one_tool_call(call: dict, task: TaskNote, state: GuardState, log: list)
         latest = read_note(task.id)
     except VaultError:
         latest = task
-    append_log(latest, f"ran {name}: {json.dumps(result, ensure_ascii=False)[:500]}")
-    write_note(latest)
+    if tag == "NEEDS APPROVAL":
+        latest.approved_by = ""
+    # The result is only used for the log line, so a non-plain value
+    # must not crash the loop the way the TaskNote return did. But it
+    # is still a contract break: flag it in the log and in the note,
+    # instead of silently stringifying it. Circular structures raise
+    # ValueError, not TypeError, so catch both.
+    try:
+        result_text = json.dumps(result, ensure_ascii=False)
+    except (TypeError, ValueError):
+        log.append(f"tool {name} returned a non-plain result, logged as text")
+        append_log(latest, f"tool {name} returned a non-plain result, logged as text")
+        # default=str does not apply to containers, so a circular
+        # structure still raises ValueError from the fallback. Fall
+        # back to repr, which never raises on a circular structure.
+        try:
+            result_text = json.dumps(result, ensure_ascii=False, default=str)
+        except ValueError:
+            result_text = repr(result)[:500]
+    append_log(latest, f"ran {name}: {result_text[:500]}")
+    try:
+        write_note(latest)
+    except VaultError as exc:
+        # The tool already ran. Try once more to record that in the
+        # note, so the next round (and a human reading the note) can
+        # see the tool ran even though the spend write failed.
+        # Without this a retry would re-execute a tool that already
+        # ran, and dispatch_worker is not idempotent: it would spend
+        # and write a second note.
+        log.append(f"spend write failed for {name}: {exc.code}")
+        try:
+            retry = read_note(task.id)
+            if tag == "NEEDS APPROVAL":
+                # The retry must not leave a live approval behind:
+                # the tool already ran, so its approval is spent.
+                # A leftover approved_by is exactly the stale
+                # approval shape _await_approval is built to kill.
+                retry.approved_by = ""
+                retry.approved_at = ""
+            append_log(retry, f"ran {name}: {result_text[:500]}")
+            append_log(retry, f"spend write failed for {name}: {exc.code}")
+            write_note(retry)
+        except VaultError:
+            pass
+        # A VaultError, not a ToolError, so run_task fails fast on
+        # a broken vault instead of burning the remaining rounds
+        # (and model calls, each of which can ask for a new press)
+        # on a write that will fail the same way every round.
+        raise VaultError(
+            "vault_write_fail", f"Could not write the note after {name}."
+        ) from None
+    return result
 
 
 def _escalate(task: TaskNote, rounds: int, reason: str, log_lines: list) -> LoopResult:
@@ -379,8 +628,38 @@ def _escalate(task: TaskNote, rounds: int, reason: str, log_lines: list) -> Loop
     fast blinks, which means blocked. A human clears it by pressing
     red to reject and start a new proposal, or by writing a new task.
     """
-    task = read_note(task.id)
-    update_status(task.id, "blocked", reason)
+    try:
+        task = read_note(task.id)
+    except VaultError:
+        return LoopResult(task.id, False, rounds, "VAULT_ERROR", log_lines)
+    # Blocked and done are terminal. A done task has nothing to
+    # escalate, and the result must say so: done True, not False.
+    # An already-blocked task keeps its original reason; the result
+    # reports that reason, not the new one. The escalation note below
+    # still records what was tried.
+    if task.status == "done":
+        return LoopResult(task.id, True, rounds, task.risk_reason, log_lines)
+    if task.status == "blocked":
+        result_reason = task.risk_reason or reason
+    else:
+        try:
+            update_status(task.id, "blocked", reason)
+        except VaultError as exc:
+            # Blocked by the bridge between the read and the update
+            # (a kill, a reject, a timeout). The task is already
+            # blocked with the right reason, so keep that reason and
+            # fall through to the escalation note, the same as the
+            # already-blocked branch. Any other vault failure is a
+            # real outage.
+            if exc.code != "bad_status":
+                return LoopResult(task.id, False, rounds, "VAULT_ERROR", log_lines)
+            try:
+                current = read_note(task.id)
+            except VaultError:
+                return LoopResult(task.id, False, rounds, "VAULT_ERROR", log_lines)
+            result_reason = current.risk_reason or reason
+        else:
+            result_reason = reason
     note = TaskNote(
         id=f"{task.id}-escalate",
         agent="coordinator",
@@ -403,16 +682,31 @@ def _escalate(task: TaskNote, rounds: int, reason: str, log_lines: list) -> Loop
         # The escalation note is helpful, not required. If it cannot
         # be created, the blocked task is still the truth.
         pass
-    return LoopResult(task.id, False, rounds, reason, log_lines)
+    return LoopResult(task.id, False, rounds, result_reason, log_lines)
+
+
+# Set by _killed_in_store the first time it logs a corrupt state.json.
+_kill_read_logged = False
 
 
 def _killed_in_store() -> bool:
     """True when state.json says the console is frozen: the kill
     switch is on, or it was released but no green press resumed yet.
-    An unreadable state.json counts as killed (fail closed)."""
+    An unreadable state.json counts as killed (fail closed). A
+    missing file is not killed (first boot). A corrupt file is
+    killed: read_strict raises on corrupt JSON, and the except
+    below turns that into killed. The corrupt file is logged once,
+    with its path: this runs before every tool call, so logging on
+    every call would flood the service log, and the bridge (which
+    owns state.json) disagrees with the coordinator while the file
+    is corrupt, so the disagreement must be visible somewhere."""
+    global _kill_read_logged
     try:
-        state = state_store.read()
-    except Exception:
+        state = state_store.read_strict()
+    except Exception as exc:
+        if not _kill_read_logged:
+            _kill_read_logged = True
+            print(f"coordinator: state.json unreadable ({exc}), treating as killed")
         return True
     return bool(state.get("kill_active", False) or state.get("resume_required", False))
 
@@ -423,6 +717,7 @@ def serve_forever() -> None:
     and do not pick up a task. This is the entry point the systemd
     unit runs. The loop never calls DeepSeek for a blocked task."""
     state = GuardState()
+    last_watchdog = _monotonic()
     while True:
         # The bridge owns kill state and writes it to state.json.
         # Refresh every iteration so a kill reaches this loop. The
@@ -432,6 +727,19 @@ def serve_forever() -> None:
         # until the next scan can read it. A released kill switch still
         # counts as killed until a green press resumes (resume_required).
         state.kill_active = _killed_in_store()
+        # A task in working for more than STUCK_SECONDS never finishes
+        # on its own. Block it so the queue never picks it up again.
+        # Skipped while killed: the bridge already blocks every
+        # working task when the kill switch flips, and a watchdog
+        # write mid-freeze would race it and make the reason code
+        # nondeterministic (STUCK vs KILL_SWITCH). Never let the
+        # watchdog kill this loop: a vault hiccup is logged, not fatal.
+        if not state.kill_active and _monotonic() - last_watchdog >= 30:
+            try:
+                stuck_watchdog(state)
+            except Exception as exc:  # noqa: BLE001 - watchdog must not kill the loop
+                print(f"coordinator: watchdog failed: {type(exc).__name__}")
+            last_watchdog = _monotonic()
         if state.kill_active:
             time.sleep(1)
             continue
@@ -483,6 +791,10 @@ def stuck_watchdog(guard_state: GuardState) -> list[str]:
         if updated.tzinfo is None:
             updated = updated.replace(tzinfo=timezone.utc)
         if (now - updated).total_seconds() > config.STUCK_SECONDS:
+            if _killed_in_store():
+                # Kill landed mid-sweep. Stop: the bridge owns the
+                # freeze and blocks the rest as KILL_SWITCH.
+                return blocked
             update_status(task.id, "blocked", "STUCK")
             blocked.append(task.id)
     return blocked

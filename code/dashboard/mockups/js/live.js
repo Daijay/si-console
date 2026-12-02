@@ -9,6 +9,14 @@
   const APPROVAL_BASE = window.STATES["approval"] || {};
   const OFFLINE = window.STATES["api-down"];
 
+  /* Heard speech, newest last. The snapshot carries the latest heard
+     text in s.said; the monitor's transcript shows it as a "you"
+     message. Dedupe by text, so a poll every second does not repeat
+     the same line, and cap the list so a long booth does not grow it
+     forever. The mini screen has no transcript panel; it shows the
+     word (VOICE OFF when STT is down) instead. */
+  const heard = [];
+
   /* The snapshot uses string ids, not sentences. UI.t resolves them.
      An unknown id must never be painted as a raw id: fall back to
      the offline screen instead. */
@@ -67,6 +75,23 @@
 
     if (s.outcome && s.outcome.id) out.outcome = s.outcome;
     if (s.faults && s.faults.cost_cap) out.word = "ui_w_offline";
+
+    /* The monitor transcript shows what the visitor said. Append a
+       "you" entry when a new heard text arrives; the said text is
+       raw speech, so it goes in both languages verbatim. */
+    if (s.said && (heard.length === 0 || heard[heard.length - 1].text !== s.said)) {
+      const now = new Date();
+      const time = [now.getHours(), now.getMinutes(), now.getSeconds()]
+        .map((n) => String(n).padStart(2, "0"))
+        .join(":");
+      heard.push({ text: s.said, time });
+      if (heard.length > 5) heard.shift();
+    }
+    if (heard.length > 0) {
+      out.transcript = (DEFAULTS.transcript || []).concat(
+        heard.map((h) => ({ who: "you", time: h.time, said: { en: h.text, zh: h.text } }))
+      );
+    }
     return out;
   }
 

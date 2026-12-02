@@ -18,8 +18,9 @@ APIs mocked. Nothing here has been run on the Raspberry Pi yet.
   plus the shell command allow list.
 - Router (`si_console/router.py`, `models.py`, `chat_client.py`,
   `deepseek_client.py`): rules-only tier routing with a judge tie-break, and
-  model tiers with fallback. The coordinator loop does not call the router's
-  worker dispatch yet.
+  model tiers with fallback. The coordinator loop calls the router's
+  worker dispatch through the fixed menu action `dispatch_worker`,
+  gated by validation, GUARD and a green press.
 - Judge (`si_console/judge.py`): typed choice decisions from Jev, direct from
   TypeSafe (`api.typesafe.ai/v1/systemone`); OpenRouter is the alternate route.
   If Jev does not respond in 5 s, a small Qwen model on the Bailian HK key
@@ -28,13 +29,18 @@ APIs mocked. Nothing here has been run on the Raspberry Pi yet.
 - Smoke check (`si_console/smoke.py`): free key and model-id checks, and opt-in
   one-call-per-model live checks. `deploy/sync_env.py` updates an old `.env`.
 - Telemetry (`si_console/telemetry.py`): SQLite log of routes, judge calls and
-  model calls.
+  model calls. The daily cost cap (`DEEPSEEK_DAILY_CAP_USD`, default $5)
+  is enforced in `models.complete`: when today's spend reaches the cap,
+  the call raises COST_CAP_HIT before any slot runs, and the coordinator
+  escalates at once instead of retrying.
 - Bridge (`si_console/bridge.py`): token-protected HTTP API for external
   agents, plus the logic for green, red, kill switch and approval requests.
   It polls `approval_request.json` every 150 ms and owns the 120 s expiry.
   `gpio_layer.py` connects the buttons and LEDs to it when `SI_GPIO_ENABLED=1`
   on the Pi; the logic is tested with FakeGPIO but the wiring still needs the
-  bench check. Its vault watcher is not started by the service.
+  bench check. Its vault watcher is started by the bridge lifespan: it
+  polls the vault every second and syncs task state to `state.json`,
+  so the LEDs and screens follow the vault.
 - Voice intent matcher (`si_console/voice_intents.py`): maps text to a fixed
   English and Chinese vocabulary. It takes text as input and does not listen
   to audio.
@@ -58,9 +64,12 @@ Supporting files:
 
 ## Planned for the build phase
 
-- Speech-to-text. The model will be picked after a bench test.
 - Status screen UI for the 5 inch mini screen.
 - Monitor dashboard.
+
+Speech-to-text is built (see "Push to talk" below), but the model is
+still unpicked: the bench test has not run yet, and faster-whisper's
+base model is only the default starting point, not a tested choice.
 
 The gaps between the architecture spec and this code are listed under
 "Implementation gaps" in `../docs/ARCHITECTURE.md`.
@@ -90,7 +99,9 @@ MOSFETs driving the LEDs, not a ULN2003. Both switch the LED low side and
 GPIO HIGH still turns it on, so no software change was needed. PTT, the
 language toggle and voice are off by default (`SI_PTT_ENABLED`,
 `SI_LANG_TOGGLE_ENABLED`, `SI_VOICE_ENABLED`); typed intake is the input path.
-Run `python -m si_console.smoke --minimal` for a pre-booth check with no
+The STT code is kept, not deleted: set `SI_PTT_ENABLED=1` to bind the PTT
+button and use the push-to-talk pipeline (see "Push to talk" below). Run
+`python -m si_console.smoke --minimal` for a pre-booth check with no
 network or model calls. See `bom/BOM_MINIMAL.csv` for the parts actually used.
 
 ## Start a live task by typing
@@ -99,13 +110,38 @@ From `code/`: `python -m si_console.intake "buy XLK"` (or `"买入 XLK"`). It
 queues one signal task with the same fixed vocabulary as voice. It is refused
 while the console is frozen or busy. It never approves anything.
 
+## Push to talk
+
+Hold the PTT button to record, release to transcribe and submit. The
+recording goes through `arecord` on the USB mic (`SI_STT_MIC`, find it
+with `arecord -l` on the Pi), the transcription through
+`si_console/stt.py` (faster-whisper by lazy import, `SI_STT_PROVIDER`
+and `SI_STT_MODEL`), and the text through the same `intake.submit` as
+a typed command. Voice proposes only: it never runs a tool and never
+approves anything. When STT is unavailable (faster-whisper not
+installed, a bad model id, or arecord missing) the screen says VOICE
+OFF and the visitor types the command instead. The heard text is saved
+to `state.json` as `last_voice_text`, and the snapshot shows it: the
+screen word is VOICE OFF when STT is down and the console is idle, and
+the monitor's transcript shows what was heard. A press and release
+are guarded by a lock and a state machine (idle, starting, recording,
+transcribing), so a release that lands while the recorder is still
+starting is remembered and submits, never dropped: a dropped release
+would leave arecord running to its 30 s cap and the next hold would
+submit stale audio. A kill between press and release stops the
+transcription, not just the task. The model is unpicked: the default
+is faster-whisper's base model, a starting point, NOT a bench result.
+SenseVoice Small is the first model to bench. The real mic and the
+real model are the Pi bench check: nothing here has run on a Pi or a
+live model yet.
+
 ## Stress and soak checks
 
 From `code/`: `python tools/booth_soak.py 200` runs 200 approval cycles
 (approve, reject, expire, kill) with fake pins and no model, and checks that
 `state.json`, the vault and the request file stay in sync.
 
-Last run 2026-12-02: 364 passed.
+Last run 2026-12-02: 385 passed.
 
 ## Run the offline replay
 
@@ -135,7 +171,27 @@ those files.
 4. `cd ~/si-console/code && .venv/bin/python -m si_console.smoke --live` sends one
    tiny call per model (cost shown first, asks before sending).
 5. `bash ~/si-console/code/deploy/install_pi.sh --enable` starts the services
-   (refuses if the smoke check fails).
+   (refuses if the smoke check fails). It also starts the kiosk units
+   when they are installed, even without `--kiosk` on this run.
+6. Kiosk (screen autostart): `bash ~/si-console/code/deploy/install_pi.sh --kiosk`
+   installs two Chromium kiosk units, `kiosk-mini` (the 5 inch screen, the
+   bridge root page) and `kiosk-monitor` (the 15.6 inch monitor,
+   `/ui/monitor.html`). They start after the bridge and restart on failure.
+   `--kiosk --enable` also starts them (and refuses when no Chromium is
+   installed). Each unit gets its own Chromium profile, so the second
+   launch opens its own window instead of handing the URL to the first
+   instance. The script waits up to 60 s for the bridge and refuses to
+   start when it never answers, so the unit restarts instead of painting
+   a connection error. The display and window positions live in one env
+   file per screen, `/etc/default/si-kiosk-mini` and
+   `/etc/default/si-kiosk-monitor` (created only when missing, so a hand
+   edit is never clobbered). The window positions are defaults that must
+   be confirmed on the real Pi: the two HDMI outputs are arranged by the
+   Pi's display settings. The units assume X11 (`DISPLAY=:0`); the Pi 5
+   Bookworm default is Wayland, so for a Wayland session set
+   `SI_KIOSK_OZONE_PLATFORM=wayland` and `WAYLAND_DISPLAY` in the
+   screen's env file, or switch the Pi to X11. Confirm the session and
+   the window placement on the real Pi: neither is verified here.
 Run the smoke check again in Shenzhen before the booth opens.
 
 

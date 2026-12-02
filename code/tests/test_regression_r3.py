@@ -41,10 +41,16 @@ COORDINATOR_SRC = (
 
 @pytest.fixture
 def vault(tmp_path, monkeypatch):
-    """Point the vault at a temp folder. Returns the folder."""
+    """Point the vault and the state store at a temp folder. Returns
+    the folder. The state store matters because stuck_watchdog
+    re-checks kill state through coordinator.state_store: without
+    this it would read the real code/state.json path."""
     root = tmp_path / "vault"
     (root / "tasks").mkdir(parents=True)
     monkeypatch.setattr(config, "VAULT_PATH", root)
+    monkeypatch.setattr(
+        coordinator, "state_store", StateStore(tmp_path / "state.json")
+    )
     return root
 
 

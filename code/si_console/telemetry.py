@@ -198,3 +198,56 @@ def rows(limit: int = 100) -> list[dict]:
         return [dict(r) for r in cur.fetchall()]
     finally:
         conn.close()
+
+
+def _today_window_utc() -> tuple[str, str]:
+    """UTC window for the current local day, as ISO strings with a Z
+    suffix. record() stamps ts in UTC, but the cap is a local-day
+    budget, so the window is local midnight to local midnight,
+    converted to UTC. A string prefix match on the local date would
+    miss every call after 16:00 local (UTC-8), when the UTC date has
+    already rolled over."""
+    import datetime as dt
+
+    now_local = dt.datetime.now().astimezone()
+    start_local = now_local.replace(hour=0, minute=0, second=0, microsecond=0)
+    end_local = start_local + dt.timedelta(days=1)
+    fmt = "%Y-%m-%dT%H:%M:%SZ"
+    return (
+        start_local.astimezone(dt.timezone.utc).strftime(fmt),
+        end_local.astimezone(dt.timezone.utc).strftime(fmt),
+    )
+
+
+def daily_spend() -> dict:
+    """Today's model spend (local day): total USD and call count, from
+    one SQL aggregate. No row limit, so a busy day cannot undercount
+    past 500 rows, and the screen and the cap enforcement read the
+    same number. Returns {"usd": float, "calls": int}."""
+    start, end = _today_window_utc()
+    try:
+        conn = _connect()
+    except Exception:  # noqa: BLE001 - telemetry must never break a call
+        return {"usd": 0.0, "calls": 0}
+    try:
+        cur = conn.execute(
+            "SELECT COALESCE(SUM(cost_usd), 0), COUNT(*) FROM model_calls"
+            " WHERE ts >= ? AND ts < ?",
+            (start, end),
+        )
+        total, count = cur.fetchone()
+        return {"usd": round(float(total or 0), 6), "calls": int(count or 0)}
+    except Exception:  # noqa: BLE001
+        return {"usd": 0.0, "calls": 0}
+    finally:
+        conn.close()
+
+
+def daily_cost_usd() -> float:
+    """Today's total model spend in USD (local day). The same total
+    the screen shows (ui_snapshot._cost reads daily_spend). The cost
+    cap is enforced against this number. The cap is a 'stop starting
+    new calls' gate, not a hard spend ceiling: a single call can
+    overshoot it by its own cost, and slot fallback can spend several
+    calls before the next check."""
+    return daily_spend()["usd"]

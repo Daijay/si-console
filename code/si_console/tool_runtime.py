@@ -165,7 +165,15 @@ def update_task_status(args: dict) -> dict:
         result = vault.update_status(task_id, status, reason_code=reason)
     except VaultError as exc:
         raise ToolError(exc.code, exc.message, exc.remedy) from None
-    return {"status": "updated", "task_id": task_id, "new_status": status, "result": result}
+    # Plain values only: the coordinator logs every tool result with
+    # json.dumps, and a TaskNote object crashed the loop with
+    # TypeError, so no task could ever be marked done that way.
+    return {
+        "status": "updated",
+        "task_id": task_id,
+        "new_status": result.status,
+        "reason": result.risk_reason,
+    }
 
 
 def create_task_note(args: dict) -> dict:
@@ -234,7 +242,7 @@ def dispatch_worker(args: dict) -> dict:
     returned to the coordinator, which turns them into a rejected
     round and eventually an escalation note.
     """
-    from si_console.errors import EscalationNeeded, ZeroPathNeeded
+    from si_console.errors import EscalationNeeded, ModelError, ZeroPathNeeded
     from si_console.vault import list_tasks, write_research_note
 
     prompt = str(args["prompt"]).strip()
@@ -260,6 +268,21 @@ def dispatch_worker(args: dict) -> dict:
             "detail": str(exc.message)[:300],
             "task_id": task_id,
         }
+    except ModelError as exc:
+        # The daily cost cap is hit: the worker cannot run, and the
+        # coordinator must escalate with COST_CAP_HIT, not
+        # WORKER_ESCALATE, so the human sees the cap (wait until
+        # tomorrow, or raise it) instead of a worker refusal. A
+        # distinct "cap" status keeps the two apart. Any other model
+        # error is a real failure and propagates as a rejected round.
+        if exc.code == "COST_CAP_HIT":
+            return {
+                "status": "cap",
+                "tier": str(args.get("agent", "")),
+                "detail": f"COST_CAP_HIT: {exc.message}"[:300],
+                "task_id": task_id,
+            }
+        raise
     reply = result.reply
     if result.escalate or result.zero_path or reply is None:
         return {

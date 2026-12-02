@@ -58,6 +58,34 @@ def command_for(tool: str, args: dict) -> str:
     return f"{tool} {rendered}"
 
 
+def approved_timestamp(value) -> float | None:
+    """Epoch seconds for an approved_at value, or None when it cannot
+    be trusted. Accepts an ISO string or a datetime object (a note
+    hand edited in Obsidian can parse an unquoted timestamp as a
+    datetime). A naive value, with no timezone, is rejected: read as
+    local time it shifts by the host timezone and a fresh press can
+    read as stale. Callers treat None as stale, which fails closed:
+    the approval is cleared and the human presses again."""
+    from datetime import datetime
+
+    parsed = None
+    if isinstance(value, datetime):
+        parsed = value
+    elif isinstance(value, str) and value.strip():
+        try:
+            parsed = datetime.fromisoformat(value.strip())
+        except ValueError:
+            return None
+    else:
+        return None
+    if parsed.tzinfo is None:
+        return None
+    try:
+        return parsed.timestamp()
+    except (ValueError, OverflowError, OSError):
+        return None
+
+
 def _write_atomic(data: dict) -> None:
     target = request_path()
     target.parent.mkdir(parents=True, exist_ok=True)

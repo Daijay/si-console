@@ -25,8 +25,8 @@ class ConsoleError(Exception):
 class ModelError(ConsoleError):
     """A DeepSeek call failed."""
 
-    def __init__(self, message: str, remedy: str = "", status: int = 502):
-        super().__init__("MODEL_ERROR", message, remedy, status)
+    def __init__(self, message: str, remedy: str = "", status: int = 502, code: str = "MODEL_ERROR"):
+        super().__init__(code, message, remedy, status)
 
 
 class EscalationNeeded(ModelError):
