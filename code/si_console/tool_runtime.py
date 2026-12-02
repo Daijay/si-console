@@ -294,11 +294,15 @@ def dispatch_worker(args: dict) -> dict:
 
 
 def speak_sentence(args: dict) -> dict:
-    """Publish a prewritten speech id. TTS is not wired yet: the
-    bridge will render the id when the voice model is chosen."""
+    """Publish a prewritten speech id when voice hardware is fitted.
+    The trimmed booth build has no mic or speaker: the id still has to
+    exist in strings.json, but nothing is queued for a player that is
+    not there."""
     sentence_id = args["sentence_id"]
     lang = args["lang"]
     text = resolve(sentence_id, lang)  # raises on an unknown id
+    if not config.VOICE_ENABLED:
+        return {"status": "voice_disabled", "sentence_id": sentence_id, "text": text}
     outbox.publish("speech", sentence_id, lang, dedupe_key=f"speech:{sentence_id}:{lang}")
     return {"status": "queued", "sentence_id": sentence_id, "text": text}
 

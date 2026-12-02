@@ -83,6 +83,16 @@ On Windows use `.venv\Scripts\python`. `gpiozero` is only needed on the Pi and
 it on the Pi on its own: `.venv/bin/python -m si_console.gpio_test`
 with the bridge service stopped.
 
+## Trimmed booth build
+
+The build uses green, red and kill buttons plus six IRLZ44N logic-level
+MOSFETs driving the LEDs, not a ULN2003. Both switch the LED low side and
+GPIO HIGH still turns it on, so no software change was needed. PTT, the
+language toggle and voice are off by default (`SI_PTT_ENABLED`,
+`SI_LANG_TOGGLE_ENABLED`, `SI_VOICE_ENABLED`); typed intake is the input path.
+Run `python -m si_console.smoke --minimal` for a pre-booth check with no
+network or model calls. See `bom/BOM_MINIMAL.csv` for the parts actually used.
+
 ## Start a live task by typing
 
 From `code/`: `python -m si_console.intake "buy XLK"` (or `"买入 XLK"`). It
@@ -95,7 +105,7 @@ From `code/`: `python tools/booth_soak.py 200` runs 200 approval cycles
 (approve, reject, expire, kill) with fake pins and no model, and checks that
 `state.json`, the vault and the request file stay in sync.
 
-Last run 2026-12-01 after merge: 356 passed.
+Last run 2026-12-02: 364 passed.
 
 ## Run the offline replay
 

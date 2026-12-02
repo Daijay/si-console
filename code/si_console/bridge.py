@@ -479,6 +479,13 @@ def drain_outbox() -> list[dict]:
     events = outbox.drain()
     if not events:
         return events
+    # The trimmed build has no speaker. Drain any speech events from an
+    # earlier configuration so they cannot pile up, but do not write
+    # them to state.json as if something would render them.
+    if not config.VOICE_ENABLED:
+        events = [e for e in events if e.get("kind") != "speech"]
+        if not events:
+            return events
     latest = events[-1]
     fields = {}
     if latest["kind"] == "message":

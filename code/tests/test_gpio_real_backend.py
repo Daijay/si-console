@@ -23,6 +23,8 @@ def rig(tmp_path, monkeypatch):
     factory = MockFactory()
     gpiozero.Device.pin_factory = factory
     monkeypatch.setattr(config, "LANG", "en")
+    # The language-toggle tests cover optional hardware; enable it.
+    monkeypatch.setattr(config, "LANG_TOGGLE_ENABLED", True)
     calls = {"green": 0, "kill": []}
     monkeypatch.setattr(
         gpio_layer.bridge,

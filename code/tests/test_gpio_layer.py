@@ -26,6 +26,10 @@ from si_console.state_store import StateStore
 
 @pytest.fixture
 def layer(tmp_path, monkeypatch):
+    # These tests cover the optional PTT and toggle hardware too, so
+    # enable both explicitly. The trimmed booth build leaves them off.
+    monkeypatch.setattr(config, "PTT_ENABLED", True)
+    monkeypatch.setattr(config, "LANG_TOGGLE_ENABLED", True)
     backend = gpio_layer.FakeGPIO()
     store = StateStore(tmp_path / "state.json")
     calls = {"green": 0, "red": 0, "kill": []}

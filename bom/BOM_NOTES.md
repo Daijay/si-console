@@ -1,6 +1,17 @@
-# BOM notes (Rev R5, updated 2026-11-26)
+# BOM notes (Rev R5, updated 2026-11-26; trimmed 2026-12-02)
 
-Prices in USD, to match the Fallen submission. Shipping is not included, except on the Custom PCB line. Source file: `BOM.csv` (the only current BOM).
+Prices in USD, to match the Fallen submission. Shipping is not included, except on the Custom PCB line. `BOM.csv` is the original funding BOM and is kept unchanged as the record.
+
+## 2026-12-02 trimmed booth build
+
+`BOM_MINIMAL.csv` is the list actually being built. The software does not use voice, push to talk, the language toggle, the custom PCB or screw terminals, so those parts were cut to remove delivery risk:
+
+- **ULN2003AN replaced by six IRLZ44N logic-level MOSFETs.** Both switch the low side of each LED, and GPIO HIGH still turns the LED on. No software change is needed. `config.LED_DRIVER` labels the driver for the smoke check only.
+- **Voice parts removed:** FIFINE mic, USB soundbar, PTT button, language toggle. `config.VOICE_ENABLED`, `PTT_ENABLED` and `LANG_TOGGLE_ENABLED` are off by default, so a missing part cannot stop startup. Typed intake (`python -m si_console.intake "buy XLK"`) is the input path.
+- **Custom PCB replaced by perfboard** from the Amazon order; screw terminals replaced by Dupont jumper wires.
+- **Keyboard/monitor/case:** the 15 inch monitor is already owned. The case is optional for the bench check.
+
+The original BOM rows are not deleted: voice is deferred until an STT model is chosen on the bench, not cancelled. Run `python -m si_console.smoke --minimal` to check the trimmed build without network or model calls.
 
 ## Current totals
 

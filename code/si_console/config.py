@@ -98,6 +98,24 @@ ZHIPU_SEARCH_TIMEOUT_SECONDS = int(os.getenv("SI_ZHIPU_SEARCH_TIMEOUT_SECONDS", 
 # after gpio_test has passed on the breadboard.
 GPIO_ENABLED = os.getenv("SI_GPIO_ENABLED", "").strip().lower() in ("1", "true", "yes")
 
+# The trimmed booth build has no push-to-talk button, language toggle
+# or voice parts. They are off by default so a missing part cannot stop
+# startup. The typed intake path and the prewritten screens stay live.
+PTT_ENABLED = os.getenv("SI_PTT_ENABLED", "").strip().lower() in ("1", "true", "yes")
+LANG_TOGGLE_ENABLED = os.getenv("SI_LANG_TOGGLE_ENABLED", "").strip().lower() in (
+    "1", "true", "yes"
+)
+VOICE_ENABLED = os.getenv("SI_VOICE_ENABLED", "").strip().lower() in (
+    "1", "true", "yes"
+)
+
+# LED low-side driver. The original build used a ULN2003AN Darlington
+# array; the trimmed build uses six logic-level N-channel MOSFETs
+# (IRLZ44N). Both are driven the same way: GPIO HIGH turns the LED on.
+# The value is documentation and a smoke-check label only. No GPIO
+# logic branches on it: polarity is identical.
+LED_DRIVER = os.getenv("SI_LED_DRIVER", "mosfet").strip().lower()
+
 # --- Bridge API ----------------------------------------------------------
 # One token for external agents. A long random string, made at build time.
 # Stored only in .env on the Pi and in Jayden's password manager.

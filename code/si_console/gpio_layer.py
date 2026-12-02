@@ -214,20 +214,25 @@ class GPIOLayer:
         """Keep a reference to every button: gpiozero closes a device
         that is garbage collected, and its callbacks stop with it."""
         make = self.gpio.make_button
+        # Green, red and kill are the only required buttons. PTT and
+        # the language toggle are optional hardware: binding a missing
+        # pin would fail at start on the trimmed build.
         self._buttons = {
             "green": make(GREEN_BUTTON, DEBOUNCE_SECONDS),
             "red": make(RED_BUTTON, DEBOUNCE_SECONDS),
             "kill": make(KILL_SWITCH, KILL_DEBOUNCE_SECONDS),
-            "ptt": make(PTT_BUTTON, DEBOUNCE_SECONDS),
-            "lang": make(LANG_TOGGLE, DEBOUNCE_SECONDS),
         }
         self._buttons["green"].when_pressed = self._on_green
         self._buttons["red"].when_pressed = self._on_red
         self.gpio.watch_kill(self._buttons["kill"])
-        self._buttons["ptt"].when_pressed = self._on_ptt
-        self._buttons["lang"].when_pressed = self._on_lang
-        self._buttons["lang"].when_released = self._on_lang
-        self._on_lang()  # match the switch position at start
+        if config.PTT_ENABLED:
+            self._buttons["ptt"] = make(PTT_BUTTON, DEBOUNCE_SECONDS)
+            self._buttons["ptt"].when_pressed = self._on_ptt
+        if config.LANG_TOGGLE_ENABLED:
+            self._buttons["lang"] = make(LANG_TOGGLE, DEBOUNCE_SECONDS)
+            self._buttons["lang"].when_pressed = self._on_lang
+            self._buttons["lang"].when_released = self._on_lang
+            self._on_lang()  # match the switch position at start
 
     def _counted(self, name: str, handler) -> None:
         """One press, one call. Debounce is in gpiozero; this guard
@@ -255,7 +260,10 @@ class GPIOLayer:
         self.store.update(last_ptt_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
 
     def _on_lang(self) -> None:
-        """The switch position is the language: open EN, closed ZH."""
+        """The switch position is the language: open EN, closed ZH.
+        Only called when the optional toggle is enabled."""
+        if "lang" not in self._buttons:
+            return
         new = "zh" if self._buttons["lang"].is_pressed else "en"
         config.LANG = new
         # The backend hook is for a hardware-side effect only (it does

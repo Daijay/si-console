@@ -2,6 +2,13 @@
 
 Dated log of decisions and revisions. Newest first.
 
+## 2026-12-02, trimmed parts list and MOSFET LED driver
+- The ULN2003AN was replaced by six IRLZ44N logic-level N-channel MOSFETs, one per LED. Both switch the LED low side and GPIO HIGH still turns it on, so no GPIO or pin change was needed. `config.LED_DRIVER` labels the driver for the smoke check only; no code branches on it.
+- PTT, the language toggle and voice hardware were cut to remove delivery risk. `PTT_ENABLED`, `LANG_TOGGLE_ENABLED` and `VOICE_ENABLED` are off by default: the GPIO layer binds only green, red and kill, `speak_sentence` returns `voice_disabled` without queueing, and the bridge drains stale speech events without writing them to state. Typed intake remains the input path.
+- Added `python -m si_console.smoke --minimal`: checks replay CSVs, GPIO config and strings with no network and no model calls.
+- Added `bom/BOM_MINIMAL.csv` for the parts actually being built; `BOM.csv` stays unchanged as the funding record. Voice parts are deferred until an STT model is chosen, not cancelled.
+- Updated the pin map and README for the MOSFET wiring. 364 tests pass (was 356).
+
 ## 2026-12-01, stress and freeze pass (Step 8)
 - **Real bug fixed:** `on_green_press` had no lock. Eight simultaneous presses all returned "approved" and would each have released the same task. `button_lock` now serializes green, red, kill and `poll_approval`, so one press has exactly one effect whether it comes from GPIO, the poll loop or the API.
 - New `code/tests/test_stress_freeze.py` (19 tests): kill mid-approval-wait, kill blocks every working task, claim release, reset-plus-green resume, green at exactly 120 s, both button orders, eight concurrent greens, 100 repeated presses, bridge restart with a stale request, corrupt request, done-task request, rapid kill toggling, round limit, and cost-cap reporting.

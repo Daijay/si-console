@@ -20,6 +20,7 @@ import socket
 import sys
 import time
 from dataclasses import dataclass
+from pathlib import Path
 
 import httpx
 
@@ -370,8 +371,54 @@ def tier_summary(checks: list[Check], live: bool) -> list[Check]:
     return out
 
 
-def run(live: bool = False, assume_yes: bool = False, out=sys.stdout) -> int:
-    checks = check_config() + check_network() + check_keys()
+def check_minimal() -> list[Check]:
+    """Pre-booth check for the trimmed parts list. No voice, no PTT,
+    no custom board: just the parts the demo actually uses. No network
+    and no model calls."""
+    out: list[Check] = []
+    from si_console.rules_engine import SECTOR_TICKERS
+
+    data = Path(config.DATA_DIR)
+    missing = [
+        f"{ticker}.csv"
+        for ticker in [*SECTOR_TICKERS, "SPY"]
+        if not (data / f"{ticker}.csv").is_file()
+    ]
+    if missing:
+        out.append(Check(FAIL, "replay prices", f"missing: {', '.join(missing)}"))
+    else:
+        out.append(Check(PASS, "replay prices", f"{len(SECTOR_TICKERS) + 1} CSVs in {data}"))
+    if config.GPIO_ENABLED:
+        out.append(Check(PASS, "GPIO", f"enabled, driver {config.LED_DRIVER}"))
+        optional = [
+            name
+            for name, on in (
+                ("PTT", config.PTT_ENABLED),
+                ("language toggle", config.LANG_TOGGLE_ENABLED),
+                ("voice", config.VOICE_ENABLED),
+            )
+            if on
+        ]
+        detail = "green + red + kill only" if not optional else ", ".join(optional)
+        out.append(Check(PASS, "minimal buttons", detail))
+    else:
+        out.append(Check(SKIP, "GPIO", "off; set SI_GPIO_ENABLED=1 on the Pi"))
+    strings_path = Path(config.STRINGS_PATH)
+    out.append(
+        Check(
+            PASS if strings_path.is_file() else FAIL,
+            "screen strings",
+            str(strings_path) if strings_path.is_file() else "strings.json missing",
+        )
+    )
+    return out
+
+
+def run(live: bool = False, assume_yes: bool = False, out=sys.stdout, minimal: bool = False) -> int:
+    if minimal:
+        checks = check_minimal()
+    else:
+        checks = check_config() + check_network() + check_keys()
     if live:
         cost = estimate_live_cost()
         print(f"Live mode: one call per model and thinking setting, about ${cost:.4f} at most.",
@@ -383,13 +430,15 @@ def run(live: bool = False, assume_yes: bool = False, out=sys.stdout) -> int:
                 live = False
         if live:
             checks += check_live()
-    checks += tier_summary(checks, live)
+    if not minimal:
+        checks += tier_summary(checks, live)
     width = max(len(c.name) for c in checks)
     for c in checks:
         ms = f" ({c.ms} ms)" if c.ms else ""
         print(f"{c.status:4}  {c.name:<{width}}  {_clean(c.detail)}{ms}", file=out)
     failures = [c for c in checks if c.status == FAIL]
-    print(f"\n{len(failures)} failure(s)." if failures else "\nAll tiers usable.", file=out)
+    ok = "\nMinimal build ready." if minimal else "\nAll tiers usable."
+    print(f"\n{len(failures)} failure(s)." if failures else ok, file=out)
     return 1 if failures else 0
 
 
@@ -397,6 +446,11 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--live", action="store_true", help="send one tiny real call per model")
     parser.add_argument("--yes", action="store_true", help="do not ask before live calls")
+    parser.add_argument(
+        "--minimal",
+        action="store_true",
+        help="check only the trimmed booth build (no voice, no model calls, no network)",
+    )
     args = parser.parse_args(argv)
     # Providers answer in Chinese at times. A Windows console defaults to
     # cp1252 and would crash on that, so print UTF-8 and never fail on
@@ -406,7 +460,7 @@ def main(argv=None) -> int:
             stream.reconfigure(encoding="utf-8", errors="replace")
         except (AttributeError, ValueError):
             pass
-    return run(live=args.live, assume_yes=args.yes)
+    return run(live=args.live, assume_yes=args.yes, minimal=args.minimal)
 
 
 if __name__ == "__main__":

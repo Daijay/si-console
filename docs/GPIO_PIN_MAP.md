@@ -2,7 +2,9 @@
 
 The written GPIO map for SI Console. `code/si_console/gpio_map.py` is the source of truth and this document must match it. Current values as decided by the owner (Jayden), 2026-11-24. First extracted from ARCHITECTURE.md on 2026-11-22; the earlier text is in git history. `blueprints/R5/wiring_diagram_R5.svg` must match too.
 
-## Status LEDs and button LEDs (all through the ULN2003)
+## Status LEDs and button LEDs (ULN2003 or six IRLZ44N MOSFETs)
+
+2026-12-02: the trimmed booth build uses six IRLZ44N logic-level N-channel MOSFETs, one per LED, instead of a ULN2003AN. Both switch the low side of the LED and GPIO HIGH still turns it on, so no pin or software change is needed. MOSFET gate to GPIO through a small resistor, source to GND, drain to LED cathode. Keep the existing LED resistors.
 
 | LED | Colour | GPIO | Physical pin | ULN2003 input | ULN2003 output | Resistor |
 | --- | --- | --- | --- | --- | --- | --- |
