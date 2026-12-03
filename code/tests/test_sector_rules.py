@@ -226,3 +226,89 @@ def test_tbill_formula():
     assert sr.discount_to_holding_return(4.0) == pytest.approx(frac / (1 - frac))
     assert sr.tbill_window_return(0.0, 12) == 0.0
     assert sr.tbill_window_return(4.0, 12) > 0.04  # a year of bills beats the 91-day term return
+
+
+def _daily_history(drifts, days=600, start=date(2020, 1, 1)):
+    """Daily closes: each ticker compounds a fixed daily return."""
+    from datetime import timedelta
+
+    history = {}
+    for ticker, drift in drifts.items():
+        rows = []
+        price = 100.0
+        for i in range(days):
+            rows.append((start + timedelta(days=i), price))
+            price *= 1.0 + drift
+        history[ticker] = rows
+    return history
+
+
+_TOP3 = {A: 0.0015, B: 0.0012, C: 0.0009, D: 0.0, E: -0.0005, F: 0.0, G: -0.0002,
+         "XLV": 0.0, "XLY": -0.0003, "XLRE": 0.0, "XLC": 0.0}
+
+
+def test_target_holdings_seam_shape():
+    history = _daily_history(_TOP3)
+    result = sr.target_holdings(history, date(2021, 6, 30), set(), tbill_return=0.02)
+    assert [h["ticker"] for h in result["holdings"]] == [A, B, C]
+    assert result["holdings"][0]["weight"] == pytest.approx(1 / 3, abs=1e-4)
+    assert result["cash_weight"] == pytest.approx(0.0)
+    assert len(result["ranked"]) == 11
+    assert all(row["has_data"] for row in result["ranked"])
+    assert result["ranked"][0]["ticker"] == A
+    assert result["ranked"][0]["return_12m"] > result["ranked"][1]["return_12m"] > 0.0
+    assert all("reason" in h and h["reason"] for h in result["holdings"])
+    assert any("sector_rules" in note for note in result["notes"])
+    weights = sum(h["weight"] for h in result["holdings"]) + result["cash_weight"]
+    assert weights == pytest.approx(1.0, abs=0.01)
+
+
+def test_target_holdings_tbill_hurdle_blocks_all():
+    history = _daily_history(_TOP3)
+    result = sr.target_holdings(history, date(2021, 6, 30), set(), tbill_return=5.0)
+    assert result["holdings"] == []
+    assert result["cash_weight"] == pytest.approx(1.0)
+
+
+def test_target_holdings_vol_scales_high_vol():
+    # Log returns alternate drift +5% / drift -5%: strong 12m
+    # momentum (the swings cancel in pairs), but the trailing vol
+    # is about 79% annualised, so the 12% target shrinks the book
+    # to roughly 15% invested.
+    import math
+    from datetime import timedelta
+
+    history = {}
+    for ticker, drift in _TOP3.items():
+        rows = []
+        log_price = math.log(100.0)
+        for i in range(600):
+            rows.append((date(2020, 1, 1) + timedelta(days=i), math.exp(log_price)))
+            log_price += drift + (0.05 if i % 2 == 0 else -0.05)
+        history[ticker] = rows
+    result = sr.target_holdings(history, date(2021, 6, 30), set(), tbill_return=0.02)
+    assert [h["ticker"] for h in result["holdings"]] == [A, B, C]
+    assert result["cash_weight"] > 0.5
+    assert sum(h["weight"] for h in result["holdings"]) < 0.5
+
+
+def test_target_holdings_reads_bundled_tbill():
+    # No hurdle passed: the wrapper reads DTB3.csv itself. Mid-2021
+    # bills were near zero, so the top 3 still pass.
+    history = _daily_history(_TOP3)
+    result = sr.target_holdings(history, date(2021, 6, 30), set())
+    assert [h["ticker"] for h in result["holdings"]] == [A, B, C]
+    discount = sr._bundled_tbill_discount(date(2023, 6, 30))
+    assert discount is not None
+    assert 3.0 < discount < 7.0  # bundled DTB3, mid-2023
+
+
+def test_target_holdings_ignores_future_prices():
+    history = _daily_history(_TOP3)
+    checkpoint = date(2021, 6, 30)
+    base = sr.target_holdings(history, checkpoint, set(), tbill_return=0.02)
+    poisoned = {
+        ticker: rows + [(date(2021, 7, 1), 99999.0)]
+        for ticker, rows in history.items()
+    }
+    assert sr.target_holdings(poisoned, checkpoint, set(), tbill_return=0.02) == base

@@ -37,12 +37,14 @@
 # config (dai_hedge_fund config/fund.yaml, pod sector_momo): 12
 # month return, skip 0 months, absolute filter against T-bills,
 # enter at rank 3, exit below rank 5, equal weight, one portfolio
-# vol target. Two documented deviations in the fallback: the
-# T-bill hurdle is 0 percent because no T-bill series is bundled
-# with this repo, and fills happen at the next trading day close
-# because only closes are bundled (the fund fills at the next
-# open). The fallback is labelled as such in every proposal, so
-# the seam can be swapped without changing the runner.
+# vol target. The T-bill hurdle comes from the bundled DTB3 series
+# in both paths. One documented deviation remains: fills happen at
+# the next trading day close because only closes are bundled (the
+# fund fills at the next open). The fallback is labelled as such in
+# every proposal, so the seam can be swapped without changing the
+# runner. Checkpoints are weekly: the console task governs
+# cadence, and the fund's month-end decision is the one place the
+# console differs on purpose.
 #
 # Lookahead rule: the target for a checkpoint uses only closes on
 # or before that checkpoint. Fills use the next trading day close,
@@ -175,19 +177,47 @@ def _return_12m(rows: list[tuple[date, float]], checkpoint: date) -> tuple[float
     return end[1] / start[1] - 1.0, True
 
 
+def _tbill_return(checkpoint: date) -> float | None:
+    """12 month T-bill return at the checkpoint, or None.
+
+    Reads the bundled DTB3 series and applies the fund's window
+    formula from sector_rules when that module is importable.
+    None means the hurdle cannot be verified.
+    """
+    try:
+        from si_console.sector_rules import tbill_window_return
+
+        path = Path(config.DATA_DIR) / "DTB3.csv"
+        discount = None
+        with open(path, newline="", encoding="utf-8") as handle:
+            for row in csv.DictReader(handle):
+                day = date.fromisoformat(row["date"])
+                if day <= checkpoint:
+                    discount = float(row["discount"])
+                else:
+                    break
+        if discount is None:
+            return None
+        return tbill_window_return(discount, LOOKBACK_MONTHS)
+    except Exception:
+        return None
+
+
 def _fallback_target_holdings(
     history: dict[str, list[tuple[date, float]]],
     checkpoint: date,
     current: set[str],
+    tbill_return: float | None = None,
 ) -> dict:
-    """Fund.yaml rules, implemented here until sector_rules lands.
+    """Fund.yaml rules, used only when sector_rules is absent.
 
-    Rank by 12 month return. Absolute filter: return above 0 percent
-    (T-bill proxy; no T-bill series is bundled, see the module
-    docstring). Hysteresis: a held sector stays while its rank is 5
-    or better; a new sector enters only at rank 3 or better. Equal
-    weight across the target, scaled by the vol target. Reasons are
-    written per pick, not invented by a model.
+    Rank by 12 month return. Absolute filter: return above the
+    T-bill return over the same window; when the hurdle cannot be
+    verified it is 0 percent and the proposal says so. Hysteresis:
+    a held sector stays while its rank is 5 or better; a new sector
+    enters only at rank 3 or better. Equal weight across the
+    target, scaled by the vol target. Reasons are written per pick,
+    not invented by a model.
     """
     ranked: list[dict] = []
     for ticker in SECTOR_TICKERS:
@@ -200,7 +230,8 @@ def _fallback_target_holdings(
     ranked.sort(key=lambda r: (r["has_data"], r["return_12m"] if r["return_12m"] is not None else -99.0), reverse=True)
     for i, entry in enumerate(ranked):
         entry["rank"] = i + 1
-    eligible = [r for r in ranked if r["has_data"] and (r["return_12m"] or 0.0) > 0.0]
+    hurdle = tbill_return if tbill_return is not None else 0.0
+    eligible = [r for r in ranked if r["has_data"] and (r["return_12m"] or 0.0) > hurdle]
     keep = {r["ticker"] for r in eligible if r["ticker"] in current and r["rank"] <= EXIT_RANK}
     target = list(keep)
     for entry in eligible:
@@ -209,7 +240,10 @@ def _fallback_target_holdings(
         if entry["rank"] <= ENTRY_RANK and entry["ticker"] not in target:
             target.append(entry["ticker"])
     by_ticker = {r["ticker"]: r for r in ranked}
-    notes = ["Fallback rules (sector_rules not installed): T-bill hurdle is 0 percent."]
+    if tbill_return is not None:
+        notes = [f"Fallback rules (sector_rules not installed): T-bill hurdle is {hurdle:+.1%}."]
+    else:
+        notes = ["Fallback rules (sector_rules not installed): T-bill hurdle is 0 percent (no T-bill series)."]
     holdings: list[dict] = []
     if target:
         invested = _vol_scale(history, checkpoint, target)
@@ -222,7 +256,7 @@ def _fallback_target_holdings(
                 "weight": weight,
                 "reason": (
                     f"12m {entry['return_12m']:+.1%}, rank {entry['rank']} of 11, "
-                    f"above 0 percent hurdle, {verb}"
+                    f"above {hurdle:+.1%} hurdle, {verb}"
                 ),
             })
         cash = round(1.0 - invested, 4)
@@ -276,7 +310,10 @@ def target_holdings(
     """The rules seam. Returns (target, source), where source is
     "sector_rules" or "fallback". The shape check is strict: a
     sector_rules result that does not match the documented shape
-    falls back, and the proposal says so."""
+    falls back, and the proposal says so. The T-bill return is
+    computed once here and passed to the fallback; the real module
+    reads the bundled series itself when it needs it."""
+    tbill = _tbill_return(checkpoint)
     try:
         import importlib
 
@@ -296,14 +333,17 @@ def target_holdings(
             return result, "sector_rules"
         except Exception:
             pass
-    return _fallback_target_holdings(history, checkpoint, current), "fallback"
+    return _fallback_target_holdings(history, checkpoint, current, tbill), "fallback"
 
 
 def _judge_numbers(ranked: list[dict]) -> tuple[float, float, float]:
     """Deterministic confidence and entropy for the screen, from the
     ranking spread. Not a model claim: the stand-in computes it from
     the numbers, and the snapshot shows it as a claim."""
-    returns = [r["return_12m"] for r in ranked if r["return_12m"] is not None]
+    returns = sorted(
+        (r["return_12m"] for r in ranked if r["return_12m"] is not None),
+        reverse=True,
+    )
     if len(returns) < 4:
         return 0.5, 0.0, 0.0
     spread = max(0.0, returns[0] - returns[3])

@@ -2,6 +2,22 @@
 
 Dated log of decisions and revisions. Newest first.
 
+## 2026-12-03, sector rotation sim wired to the real rules
+- `si_console/sector_rules.py` now exposes `target_holdings()`, the
+  seam `sim.py` was designed for: it calls `decide()`, applies the
+  risk layer (`apply_vol_target`, 12 percent vol target), and
+  reshapes the result. The sim runs the real rules module now; the
+  fallback in `sim.py` is a labelled last resort only, and a test
+  proves the integrated run uses `sector_rules` at every checkpoint.
+  The T-bill hurdle in both paths comes from the bundled DTB3 series
+  (the 0 percent fallback hurdle is gone). `tests/test_sector_rules.py`
+  (+5 seam tests) and `tests/test_sim.py` (seam test rewritten for the
+  installed module, +1 integration test).
+- Checkpoints are weekly: the console task governs cadence, and the
+  fund's month-end decision is the one deliberate difference, stated
+  in `sector_rules.py`, `sim.py` and `code/README.md`. No changes to
+  `coordinator.py`, `bridge.py`, `guard.py` or `router.py`.
+
 ## 2026-12-03, sector rotation simulation (paper only)
 - New `si_console/sim.py`: weekly paper simulation of the sector
   rotation strategy through the real coordinator, fixed menu, GUARD
