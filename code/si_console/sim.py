@@ -11,7 +11,7 @@
 # step the runner computes the strategy target, creates an order task
 # note, and runs it through coordinator.run_task with a deterministic
 # stand-in model. The stand-in plays the signal agent: round 1 calls
-# run_python rules_engine for the ranking, round 2 marks the order
+# run_python sector_rules for the ranking, round 2 marks the order
 # done. Both tools are NEEDS APPROVAL, so each waits for a green
 # press through the same _await_approval path a live task uses. Red
 # rejects the move, kill freezes the run, and a timeout never runs
@@ -22,14 +22,12 @@
 # models.complete alone, so the real coordinator path runs and the
 # existing daily cost cap applies.
 #
-# Known wart, stated plainly: the signal step (round 1) runs the
-# existing rules_engine, which ranks on a 60 trading day lookback,
-# while the proposal target comes from the seam (12 month return).
-# Two rankings appear in one run. The proposal, the ledger and the
-# screen all use the seam target; the 60 day ranking is only the
-# signal step's logged output. Wiring sector_rules into run_python
-# unifies them; until then, do not read the 60 day ranking as the
-# strategy signal.
+# The signal step (round 1) runs the sector_rules script through
+# run_python, the same target_holdings the proposal uses, with the
+# same checkpoint and the same current holdings, so the signal and
+# the proposal rank on one 12-month rule. The older rules_engine
+# script (60 trading day lookback) is still there for the replay
+# scenarios and is not used by this sim.
 #
 # The strategy target comes from the rules seam below. It calls
 # sector_rules.target_holdings when that module exists, and falls
@@ -60,6 +58,7 @@ from __future__ import annotations
 import csv
 import json
 import math
+import statistics
 import threading
 import time
 from dataclasses import dataclass, field
@@ -101,8 +100,9 @@ SKIP_MONTHS = 0
 ENTRY_RANK = 3
 EXIT_RANK = 5
 COST_BPS_PER_SIDE = 5
-VOL_TARGET = 0.10  # One portfolio vol target, 10 percent annualised.
-VOL_WINDOW_DAYS = 60
+VOL_TARGET = 0.12  # One portfolio vol target, 12 percent annualised.
+VOL_WINDOW_SHORT_DAYS = 21
+VOL_WINDOW_LONG_DAYS = 126
 START_NAV = 100.0
 EARLIEST_DATE = date(1999, 1, 1)
 
@@ -277,29 +277,36 @@ def _vol_scale(
     checkpoint: date,
     target: list[str],
 ) -> float:
-    """Invested fraction from the vol target. 1.0 when vol is low or
-    unknown. The realised vol is the trailing 60 trading day vol of
-    the equal weight target portfolio, annualised."""
-    series: list[float] = []
+    """Invested fraction from the vol target. Mirrors the fund's
+    risk.vol_scale: the trailing vol of the equal weight target
+    portfolio is the max of the 21 day and 126 day sample standard
+    deviations of daily returns, annualised; the scale is
+    min(1, 0.12 / vol). When neither window is full there is no
+    estimate and the scale is 0.0, fail safe to cash. A flat
+    series has zero vol and scales 1.0."""
     rows_by_ticker = {
         t: [c for d, c in history.get(t, []) if d <= checkpoint] for t in target
     }
     shortest = min((len(v) for v in rows_by_ticker.values()), default=0)
-    if shortest < VOL_WINDOW_DAYS + 1:
-        return 1.0
-    for i in range(shortest - VOL_WINDOW_DAYS, shortest):
+    if shortest < 2:
+        return 0.0
+    series: list[float] = []
+    for i in range(1, shortest):
         day_return = sum(
             rows_by_ticker[t][i] / rows_by_ticker[t][i - 1] - 1.0 for t in target
         ) / len(target)
         series.append(day_return)
-    if len(series) < 2:
+    vols = []
+    if len(series) >= VOL_WINDOW_SHORT_DAYS:
+        vols.append(statistics.stdev(series[-VOL_WINDOW_SHORT_DAYS:]))
+    if len(series) >= VOL_WINDOW_LONG_DAYS:
+        vols.append(statistics.stdev(series[-VOL_WINDOW_LONG_DAYS:]))
+    if not vols:
+        return 0.0
+    annual_vol = max(vols) * math.sqrt(252.0)
+    if annual_vol <= 0:
         return 1.0
-    mean = sum(series) / len(series)
-    var = sum((r - mean) ** 2 for r in series) / (len(series) - 1)
-    vol = math.sqrt(var) * math.sqrt(252.0)
-    if vol <= 0:
-        return 1.0
-    return round(min(1.0, VOL_TARGET / vol), 4)
+    return round(min(1.0, VOL_TARGET / annual_vol), 4)
 
 
 def target_holdings(
@@ -410,17 +417,19 @@ class _PaperPortfolio:
 class StandInModel:
     """Deterministic stand-in for models.complete.
 
-    Each reply is fixed before the run: round 1 runs the rules
-    engine for the checkpoint, round 2 marks the order done. Both
-    are NEEDS APPROVAL tools, so each waits for a green press. No
-    network, no key, no model call, and the cost cap is never
-    touched because no slot runs. In live mode this class is not
-    used at all.
+    Each reply is fixed before the run: round 1 runs the
+    sector_rules script for the checkpoint with the current
+    holdings, round 2 marks the order done. Both are NEEDS
+    APPROVAL tools, so each waits for a green press. No network,
+    no key, no model call, and the cost cap is never touched
+    because no slot runs. In live mode this class is not used
+    at all.
     """
 
-    def __init__(self, task_id: str, checkpoint: date):
+    def __init__(self, task_id: str, checkpoint: date, current: set[str] | None = None):
         self.task_id = task_id
         self.checkpoint = checkpoint
+        self.current = set(current or set())
         self.calls = 0
 
     def complete(self, *args, **kwargs):
@@ -432,8 +441,11 @@ class StandInModel:
                 "function": {
                     "name": "run_python",
                     "arguments": json.dumps({
-                        "script": "rules_engine",
-                        "args": {"date": self.checkpoint.isoformat()},
+                        "script": "sector_rules",
+                        "args": {
+                            "date": self.checkpoint.isoformat(),
+                            "current": sorted(self.current),
+                        },
                     }),
                 }
             }]
@@ -634,7 +646,7 @@ def run(
                 )
             except Exception:
                 pass
-            stand_in = StandInModel(task.id, checkpoint)
+            stand_in = StandInModel(task.id, checkpoint, current)
             if live:
                 result = coordinator.run_task(task.id, GuardState())
             else:

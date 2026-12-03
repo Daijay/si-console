@@ -2,6 +2,21 @@
 
 Dated log of decisions and revisions. Newest first.
 
+## 2026-12-03, sector rotation sim: one ranking, fund vol target
+- The signal step and the proposal now use one ranking: the stand-in
+  calls `run_python` with the new `sector_rules` script (added to the
+  fixed menu in `tools.py`), which runs the same
+  `sector_rules.target_holdings` as the proposal, with the same
+  checkpoint and current holdings. The 60-day `rules_engine` ranking
+  is no longer part of the sim; it stays for the replay scenarios.
+  `tests/test_tool_runtime.py` (+2) proves the two paths agree.
+- The fallback vol target is now the fund's: 12 percent annualised,
+  max of 21-day and 126-day trailing vol, 0.0 with no estimate (fail
+  safe to cash). The 10 percent / 60-day version is gone.
+  `tests/test_sim.py` (+3) covers the stand-in call and the vol scale.
+- No changes to `coordinator.py`, `bridge.py`, `guard.py` or
+  `router.py`. The `tools.py` menu change is one enum entry.
+
 ## 2026-12-03, sector rotation sim wired to the real rules
 - `si_console/sector_rules.py` now exposes `target_holdings()`, the
   seam `sim.py` was designed for: it calls `decide()`, applies the

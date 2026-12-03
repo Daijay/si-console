@@ -144,13 +144,13 @@ TOOLS: dict[str, Tool] = {
     "run_python": Tool(
         name="run_python",
         tag=NEEDS_APPROVAL,
-        description="Run one allow listed script: rules_engine, make_slides, backtest.",
+        description="Run one allow listed script: rules_engine, sector_rules, make_slides, backtest.",
         roles={"signal", "execution"},
         schema=_schema(
             {
                 "script": {
                     "type": "string",
-                    "enum": ["rules_engine", "make_slides", "backtest"],
+                    "enum": ["rules_engine", "sector_rules", "make_slides", "backtest"],
                 },
                 "args": {"type": "object"},
             },

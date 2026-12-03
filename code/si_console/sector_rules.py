@@ -429,6 +429,36 @@ def rrg_filter(
     }
 
 
+def load_history(data_dir: str | Path) -> dict[str, list[tuple[date, float]]]:
+    """Load the bundled price CSVs: 11 sectors plus SPY.
+
+    Rows are (date, close), sorted, date only. Any row dated
+    before 1999 raises ValueError: sector history before 1999 is
+    never used. A missing ticker file gives an empty series.
+    """
+    root = Path(data_dir)
+    history: dict[str, list[tuple[date, float]]] = {}
+    for ticker in SECTOR_TICKERS + ["SPY"]:
+        path = root / f"{ticker}.csv"
+        rows: list[tuple[date, float]] = []
+        if path.is_file():
+            with open(path, newline="", encoding="utf-8") as handle:
+                for row in csv.DictReader(handle):
+                    try:
+                        day = date.fromisoformat(row["date"])
+                        close = float(row["close"])
+                    except (KeyError, ValueError):
+                        continue
+                    if day < HISTORY_FLOOR:
+                        raise ValueError(
+                            f"Price data before 1999 is never used: {ticker} {day}."
+                        )
+                    rows.append((day, close))
+        rows.sort()
+        history[ticker] = rows
+    return history
+
+
 def _bundled_tbill_discount(checkpoint: date) -> float | None:
     """Last DTB3 discount rate on or before the checkpoint.
 

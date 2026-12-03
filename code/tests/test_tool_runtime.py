@@ -126,6 +126,35 @@ def test_run_python_backtest_is_honest(vault):
         tool_runtime.run_python({"script": "backtest", "args": {}})
 
 
+def test_run_python_calls_sector_rules(vault):
+    from datetime import date
+
+    from si_console import sim
+
+    result = tool_runtime.run_python(
+        {"script": "sector_rules", "args": {"date": "2023-06-30", "current": []}}
+    )
+    assert result["status"] == "ran"
+    assert result["script"] == "sector_rules"
+    # Same function, same inputs as the sim seam: identical holdings.
+    history = sim._load_history()
+    target, source = sim.target_holdings(history, date(2023, 6, 30), set())
+    assert source == "sector_rules"
+    assert result["result"]["holdings"] == target["holdings"]
+    assert result["result"]["cash_weight"] == target["cash_weight"]
+
+
+def test_run_python_sector_rules_rejects_bad_args(vault):
+    with pytest.raises(ToolError):
+        tool_runtime.run_python({"script": "sector_rules", "args": {"date": "June"}})
+    with pytest.raises(ToolError):
+        tool_runtime.run_python(
+            {"script": "sector_rules", "args": {"date": "2023-06-30", "current": ["NOPE"]}}
+        )
+    with pytest.raises(ToolError):
+        tool_runtime.run_python({"script": "sector_rules", "args": {}})
+
+
 # --- Replay rules come from config --------------------------------------
 
 def test_rules_follow_config(monkeypatch):
