@@ -247,6 +247,58 @@ def test_rules_seam_uses_real_module_and_falls_back(monkeypatch):
     assert any("Fallback" in note for note in target["notes"])
 
 
+def test_stand_in_calls_sector_rules_with_current_holdings():
+    import json
+
+    stand_in = sim.StandInModel("task-1", date(2023, 6, 30), {"XLE", "XLF"})
+    reply = stand_in.complete()
+    assert len(reply.tool_calls) == 1
+    call = json.loads(reply.tool_calls[0]["function"]["arguments"])
+    assert call["script"] == "sector_rules"
+    assert call["args"]["date"] == "2023-06-30"
+    assert call["args"]["current"] == ["XLE", "XLF"]
+    # Round 2 marks the order done, as before.
+    reply2 = stand_in.complete()
+    assert reply2.tool_calls[0]["function"]["name"] == "update_task_status"
+
+
+def _vol_history(daily_return, days=200):
+    from datetime import timedelta
+
+    history = {}
+    for ticker in sim.SECTOR_TICKERS:
+        price = 100.0
+        rows = []
+        for i in range(days):
+            rows.append((date(2022, 1, 3) + timedelta(days=i), price))
+            price *= 1.0 + daily_return
+        history[ticker] = rows
+    return history
+
+
+def test_fallback_vol_scale_matches_fund_method():
+    import math
+
+    flat = _vol_history(0.001)
+    assert sim._vol_scale(flat, date(2022, 12, 30), ["XLK"]) == 1.0
+    # Alternating +-5% log returns: annual vol about 79%, scale about 0.15.
+    from datetime import timedelta
+
+    history = {}
+    for ticker in sim.SECTOR_TICKERS:
+        price = 100.0
+        rows = []
+        for i in range(200):
+            rows.append((date(2022, 1, 3) + timedelta(days=i), price))
+            price *= math.exp(0.05 if i % 2 == 0 else -0.05)
+        history[ticker] = rows
+    scaled = sim._vol_scale(history, date(2022, 12, 30), ["XLK"])
+    assert 0.1 < scaled < 0.25
+    # Fewer than 21 daily returns: no estimate, fail safe to cash.
+    short = _vol_history(0.001, days=10)
+    assert sim._vol_scale(short, date(2022, 1, 12), ["XLK"]) == 0.0
+
+
 def test_integrated_run_uses_sector_rules(env, monkeypatch):
     _clock(monkeypatch, on_sleep=_press_green)
     checkpoints = _three_checkpoints()
