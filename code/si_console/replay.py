@@ -22,6 +22,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import time
 from datetime import date
 
@@ -35,6 +36,8 @@ from si_console.vault import (
     new_task_body,
     update_status,
 )
+
+log = logging.getLogger(__name__)
 
 # Fixed replay dates. These are in the demo script; the price files
 # go to 2023-12-29, so both dates have 60 trading days of history.
@@ -167,7 +170,8 @@ def run_recording(store: StateStore | None = None, sleep=None) -> dict:
         task_id = str(event.get("task_id", ""))
         try:
             task = read_note(task_id)
-        except Exception:
+        except Exception as exc:
+            log.debug("replay skipped unreadable task %s: %s", task_id, exc)
             continue
         call = {
             "function": {

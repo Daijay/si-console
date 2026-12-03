@@ -17,7 +17,6 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from pathlib import Path
 
 from si_console import bridge, config, stt
 from si_console.gpio_map import (

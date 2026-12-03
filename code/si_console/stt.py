@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import shutil
 import subprocess
@@ -23,6 +24,8 @@ from pathlib import Path
 
 from si_console import config
 from si_console.state_store import StateStore
+
+log = logging.getLogger(__name__)
 
 # One loaded model per id, so a second press does not reload it.
 _MODEL_CACHE: dict[str, object] = {}
@@ -222,10 +225,10 @@ class Recorder:
             try:
                 proc.kill()
                 proc.wait(timeout=2)
-            except Exception:
-                pass
-        except Exception:
-            pass
+            except Exception as exc:
+                log.warning("recorder kill failed: %s", exc)
+        except Exception as exc:
+            log.warning("recorder stop failed: %s", exc)
         if path is None or not path.exists() or path.stat().st_size == 0:
             if path is not None:
                 path.unlink(missing_ok=True)

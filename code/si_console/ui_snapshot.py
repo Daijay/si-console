@@ -12,12 +12,11 @@ from __future__ import annotations
 
 import datetime as dt
 import re
-from pathlib import Path
 
 from si_console import config, state_machine, strings, telemetry
 from si_console.errors import ConsoleError
 from si_console.state_store import StateStore
-from si_console.vault import VaultError, list_tasks, read_note
+from si_console.vault import VaultError, list_tasks
 
 OFFLINE = {
     "console_state": "offline",
@@ -45,16 +44,6 @@ _ROLE_LED = {
     "risk": "guard",
     "execution": "a2",
 }
-
-
-def _age_seconds(iso: str) -> float:
-    try:
-        then = dt.datetime.fromisoformat(iso)
-        if then.tzinfo is None:
-            then = then.replace(tzinfo=dt.timezone.utc)
-        return (dt.datetime.now(dt.timezone.utc) - then).total_seconds()
-    except (TypeError, ValueError):
-        return 0.0
 
 
 def _agents(state: dict, task) -> dict:

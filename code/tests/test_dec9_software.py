@@ -1,6 +1,9 @@
 """Dec 9 readiness, software scope: audit leftovers M1/M4/M5, H4 note,
 Bocha search provider. No live model, no network, no Pi."""
 
+import logging
+import types
+
 import httpx
 import pytest
 from fastapi import HTTPException
@@ -189,3 +192,46 @@ def test_zhipu_still_default(monkeypatch):
     result = websearch.web_search("Shenzhen weather")
     assert result["provider"] == "zhipu"
     assert seen[0].endswith("/web_search")
+
+
+# M6 (loop 4): /api/research has no substring blocklist. Notes are data,
+# never executed, so shell words in research text must be accepted.
+def test_research_accepts_shell_words(tmp_path, monkeypatch):
+    root = tmp_path / "vault"
+    (root / "tasks").mkdir(parents=True)
+    monkeypatch.setattr(config, "VAULT_PATH", root)
+    monkeypatch.setattr(config, "MODE", "home")
+    monkeypatch.setattr(bridge, "kill_active", False)
+    monkeypatch.setattr(bridge, "_check_token", lambda authorization: None)
+    monkeypatch.setattr(bridge, "_check_rate_limit", lambda authorization: None)
+    monkeypatch.setattr(bridge, "_check_home_mode", lambda: None)
+    monkeypatch.setattr(bridge, "_check_not_killed", lambda: None)
+    result = bridge.research_api_task(
+        {"content": "run rm -rf /tmp/x after sudo apt update, curl the docs, wget the file",
+         "title": "setup", "task_id": ""},
+        authorization="Bearer x",
+    )
+    assert (root / "research" / result["file"]).exists()
+
+
+# M9 (loop 4): a bad approval poll is logged, not swallowed silently.
+def test_approval_loop_logs_poll_failure(monkeypatch, caplog):
+    class _StopLoop(Exception):
+        pass
+
+    def _boom():
+        raise RuntimeError("bad request file")
+
+    monkeypatch.setattr(bridge, "poll_approval", _boom)
+    calls = {"n": 0}
+
+    def _sleep(seconds):
+        calls["n"] += 1
+        if calls["n"] >= 2:
+            raise _StopLoop
+
+    monkeypatch.setattr(bridge, "time", types.SimpleNamespace(sleep=_sleep))
+    with caplog.at_level(logging.WARNING, logger="si_console.bridge"):
+        with pytest.raises(_StopLoop):
+            bridge._approval_loop()
+    assert "approval poll failed" in caplog.text

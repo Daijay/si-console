@@ -44,11 +44,6 @@ def normalize_tier(tier: str) -> str:
     return name
 
 
-def tier_config(tier: str) -> dict:
-    """Look up one tier in the config table. Unknown tier is an error."""
-    return config.MODEL_TIERS[normalize_tier(tier)]
-
-
 def slot_info(slot: str) -> dict:
     """Provider and pinned model id for one slot. Unknown slot is loud."""
     try:
@@ -304,14 +299,6 @@ def complete(
         )
     raise ModelError(f"Every model in tier {name!r} failed: {detail}.",
                      remedy="Check provider status and keys. Retry once.", status=503)
-
-
-def key_configured(tier: str, pane: Optional[str] = None) -> bool:
-    """Whether at least one slot behind a tier is usable. Never returns a key."""
-    name, slots = plan(tier, pane)
-    if name == config.NARRATION:
-        return True
-    return any(slot_configured(slot) for slot in slots)
 
 
 def roster_status() -> dict:

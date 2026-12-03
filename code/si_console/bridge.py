@@ -565,8 +565,8 @@ def _approval_loop() -> None:
             poll_approval()
             drain_outbox()
             sync_task_state()
-        except Exception:  # noqa: BLE001 - the loop must survive a bad file
-            pass
+        except Exception as exc:  # noqa: BLE001 - the loop must survive a bad file
+            log.warning("approval poll failed: %s", exc)
         time.sleep(approval.POLL_SECONDS)
 
 
@@ -824,8 +824,12 @@ def research_api_task(
     authorization: Optional[str] = Header(None),
 ) -> dict:
     """Write a research note. The bridge sets the file name, never
-    the caller. Max 20000 characters. The note must not contain a
-    shell command, a secret, or a file path outside the vault."""
+    the caller. Max 20000 characters. The note is data, never
+    executed: no content filter is applied to it, because a
+    substring blocklist is trivially bypassed and only
+    false-positives on legitimate research text. The real
+    protections are the token, the rate limit, home mode, the
+    kill switch, the length cap, and the bridge-set file name."""
     _check_token(authorization)
     _check_rate_limit(authorization)
     _check_home_mode()
@@ -838,8 +842,6 @@ def research_api_task(
     if not isinstance(content, str) or not isinstance(title, str) or not isinstance(task_id, str):
         raise HTTPException(status_code=400, detail="RESEARCH_REJECT")
     if len(content) > 20000:
-        raise HTTPException(status_code=400, detail="RESEARCH_REJECT")
-    if any(bad in content for bad in ("rm -rf", "curl ", "wget ", "sudo ")):
         raise HTTPException(status_code=400, detail="RESEARCH_REJECT")
     name = write_research_note(title, content, task_id)
     return {"file": name, "task_id": task_id}
@@ -933,8 +935,8 @@ def ui_worker_api(request: Request) -> dict:
     try:
         for note in vault.list_tasks(agent="execution")[:5]:
             notes.append({"id": note.id, "status": note.status, "summary": note.proposal})
-    except Exception:  # noqa: BLE001 - the screen degrades, the gate does not
-        pass
+    except Exception as exc:  # noqa: BLE001 - the screen degrades, the gate does not
+        log.warning("health task list failed: %s", exc)
     return {"notes": notes, "judge": ui_snapshot._judge(telemetry.rows(limit=50))}
 
 

@@ -3,11 +3,12 @@
 # latency, cost and error code, so cost and failures can be traced.
 # The vault records what happened; this records how it ran.
 # Never stored: prompt text, replies, keys, personal data.
-# A telemetry failure never breaks a model call. It is swallowed.
+# A telemetry failure never breaks a model call. It is logged, then swallowed.
 """SQLite telemetry for routing and model calls."""
 
 from __future__ import annotations
 
+import logging
 import math
 import sqlite3
 import threading
@@ -15,6 +16,8 @@ import time
 from pathlib import Path
 
 from si_console import config
+
+log = logging.getLogger(__name__)
 
 # Upper-bound USD per 1M tokens (input, output), from the accepted
 # roster in docs/MODEL_TIERS.md. Used for the cost column only. Update
@@ -194,15 +197,16 @@ def record(
                 conn.commit()
             finally:
                 conn.close()
-    except Exception:  # noqa: BLE001 - telemetry must never break a call
-        pass
+    except Exception as exc:  # noqa: BLE001 - telemetry must never break a call
+        log.warning("telemetry record failed: %s", exc)
 
 
 def rows(limit: int = 100) -> list[dict]:
     """Newest rows first, for the dashboard and for tests."""
     try:
         conn = _connect()
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
+        log.warning("telemetry read failed: %s", exc)
         return []
     try:
         conn.row_factory = sqlite3.Row
@@ -239,7 +243,8 @@ def daily_spend() -> dict:
     start, end = _today_window_utc()
     try:
         conn = _connect()
-    except Exception:  # noqa: BLE001 - telemetry must never break a call
+    except Exception as exc:  # noqa: BLE001 - telemetry must never break a call
+        log.warning("telemetry spend unavailable: %s", exc)
         return {"usd": 0.0, "calls": 0}
     try:
         cur = conn.execute(
@@ -249,7 +254,8 @@ def daily_spend() -> dict:
         )
         total, count = cur.fetchone()
         return {"usd": round(float(total or 0), 6), "calls": int(count or 0)}
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
+        log.warning("telemetry spend query failed: %s", exc)
         return {"usd": 0.0, "calls": 0}
     finally:
         conn.close()

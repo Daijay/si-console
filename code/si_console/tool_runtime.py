@@ -12,13 +12,12 @@
 
 from __future__ import annotations
 
-import json
 import os
 import shlex
 from datetime import date
 from pathlib import Path
 
-from si_console import config, make_slides, models, outbox, router, taint, websearch
+from si_console import config, make_slides, outbox, router, taint, websearch
 
 MAX_OUTPUT_LINES = 200
 from si_console.errors import ToolError, VaultError
@@ -28,7 +27,6 @@ from si_console.rules_engine import rank_sectors
 from si_console.sector_rules import SECTOR_TICKERS as FUND_TICKERS
 from si_console.sector_rules import load_history, target_holdings
 from si_console.strings import resolve
-from si_console import strings as strings_module
 from si_console import vault
 
 def _clip(text: str, limit: int = 4000) -> str:

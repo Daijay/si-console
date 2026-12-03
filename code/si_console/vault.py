@@ -18,14 +18,12 @@ Only frontmatter status drives them.
 
 from __future__ import annotations
 
-import hashlib
 import os
 import re
 import tempfile
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional
 
 import yaml
 
@@ -67,11 +65,6 @@ FRONTMATTER_RE = re.compile(r"^---\n(.*?)\n---\n(.*)$", re.DOTALL)
 def utcnow_iso() -> str:
     """Current time in ISO form with timezone, for created and updated."""
     return datetime.now(timezone.utc).isoformat()
-
-
-def file_hash(path: Path) -> str:
-    """Hash of a file, so the bridge can skip files that did not change."""
-    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def _vault_root() -> Path:

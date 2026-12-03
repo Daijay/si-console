@@ -49,9 +49,10 @@ APIs mocked. Nothing here has been run on the Raspberry Pi yet.
 Supporting files:
 
 - `si_console/`: also has config, errors, task note storage (`vault.py`),
-  search, context compression, tool registry, price-only rules engine, slide
+  context compression, tool registry, price-only rules engine, slide
   maker, web search (`websearch.py`: Zhipu on the GLM key), scheduler, state store, GPIO pin map and a GPIO test
-  script for the Pi.
+  script for the Pi. (The vault search module was deleted in loop 4: its
+  only callers were gone and nothing imported it.)
 - `systemd/`: bridge and coordinator service units.
 - `dashboard/`: `strings.json` (prewritten English and Chinese sentences),
   `theme.css` (colour tokens), and `mockups/` which the bridge serves at `/ui/`.
