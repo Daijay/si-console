@@ -60,6 +60,12 @@ def _read_json(path: Path) -> dict:
 
 
 _UPDATE_LOCK = threading.Lock()
+# ClaimStore does file read-modify-write, and the bridge serves
+# claims from a thread pool. Without this lock two concurrent claims
+# for one task could both read {}, both write, and both return 200
+# with different tokens. The lock serialises every claim, heartbeat,
+# release and release_all.
+_CLAIM_LOCK = threading.Lock()
 
 
 class StateStore:
@@ -124,6 +130,10 @@ class ClaimStore:
 
     def claim(self, task_id: str, agent_id: str) -> dict:
         """Claim one queued task. Second claim returns a conflict."""
+        with _CLAIM_LOCK:
+            return self._claim_locked(task_id, agent_id)
+
+    def _claim_locked(self, task_id: str, agent_id: str) -> dict:
         if not ID_RE.fullmatch(task_id):
             raise ConsoleError("TASK_NOT_FOUND", f"Invalid task id: {task_id!r}.", status=404)
         claims = self._all()
@@ -149,6 +159,10 @@ class ClaimStore:
 
     def heartbeat(self, task_id: str, agent_id: str, token: str) -> dict:
         """Renew a claim. A heartbeat after expiry returns 410."""
+        with _CLAIM_LOCK:
+            return self._heartbeat_locked(task_id, agent_id, token)
+
+    def _heartbeat_locked(self, task_id: str, agent_id: str, token: str) -> dict:
         claims = self._all()
         claim = claims.get(task_id)
         if claim is None:
@@ -177,6 +191,10 @@ class ClaimStore:
 
     def release(self, task_id: str, agent_id: str, token: str) -> dict:
         """Release a claim before it expires. The task returns to queued."""
+        with _CLAIM_LOCK:
+            return self._release_locked(task_id, agent_id, token)
+
+    def _release_locked(self, task_id: str, agent_id: str, token: str) -> dict:
         claims = self._all()
         claim = claims.get(task_id)
         if claim is None:
@@ -191,7 +209,8 @@ class ClaimStore:
         """Release every claim. The bridge calls this on kill and on
         power loss. On kill, all working tasks go to blocked with
         reason KILL_SWITCH, and all claims are released at once."""
-        claims = self._all()
-        released = list(claims.keys())
-        self._save({})
-        return released
+        with _CLAIM_LOCK:
+            claims = self._all()
+            released = list(claims.keys())
+            self._save({})
+            return released

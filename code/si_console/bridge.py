@@ -69,7 +69,12 @@ approval_task_id = ""
 # Without a lock, two threads can both read approval_pending=True before
 # either clears it and both approve the same task.
 button_lock = threading.RLock()
-rate_hits: list[float] = []
+# Rate-limit buckets, one per token (keyed by a hash of the token,
+# never the token itself). The old code kept one global list, so one
+# agent could starve every other agent; the header comment already
+# promised "10 requests per minute per token".
+rate_hits: dict[str, list[float]] = {}
+_RATE_LOCK = threading.Lock()
 
 state_store = StateStore()
 claim_store = ClaimStore()
@@ -85,13 +90,19 @@ CLAIMABLE_TYPES = {"research", "narration"}
 RATE_LIMIT_PER_MINUTE = 10
 
 
-def _check_rate_limit() -> None:
+def _check_rate_limit(authorization: Optional[str] = None) -> None:
+    """10 requests per minute per token. Unauthenticated callers
+    share one "anon" bucket. Locking makes the check-and-append
+    atomic across the thread pool."""
+    key = hashlib.sha256((authorization or "anon").encode()).hexdigest()
     now = time.time()
-    while rate_hits and rate_hits[0] < now - 60:
-        rate_hits.pop(0)
-    if len(rate_hits) >= RATE_LIMIT_PER_MINUTE:
-        raise HTTPException(status_code=429, detail="RATE_LIMIT")
-    rate_hits.append(now)
+    with _RATE_LOCK:
+        hits = rate_hits.setdefault(key, [])
+        while hits and hits[0] < now - 60:
+            hits.pop(0)
+        if len(hits) >= RATE_LIMIT_PER_MINUTE:
+            raise HTTPException(status_code=429, detail="RATE_LIMIT")
+        hits.append(now)
 
 
 def _check_token(authorization: Optional[str]) -> None:
@@ -417,7 +428,19 @@ def _on_green_press_locked() -> dict:
         approval.clear_request(task.id)
         state_store.update(approval_pending=False)
         return {"status": "ignored", "note": f"TASK {task.status.upper()}"}
-    update_status(task.id, "working", approved_by="human")
+    try:
+        update_status(task.id, "working", approved_by="human")
+    except VaultError:
+        # The task changed under us (red/kill/timeout blocked it
+        # between the read and the update). The press did nothing:
+        # clear the pending proposal and say so, instead of leaving
+        # approval_pending True with no way for the human to know.
+        # The red handler already wraps its update_status this way.
+        approval_pending = False
+        approval_task_id = ""
+        approval.clear_request(task.id)
+        state_store.update(approval_pending=False)
+        return {"status": "ignored", "note": "Task is gone."}
     approval_pending = False
     approval_task_id = ""
     # Delete the request last: the coordinator must see approved_by
@@ -592,6 +615,12 @@ def _start_approval_loop() -> None:
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     _start_approval_loop()
+    # The daily summary job. It used to have no caller at all, so the
+    # summary never ran; start_scheduler is idempotent, so a second
+    # lifespan start cannot raise ConflictingIdError.
+    from si_console import scheduler as scheduler_module
+
+    scheduler_module.start_scheduler()
     # The vault watcher keeps the screens and LEDs following the vault
     # without anyone asking: an external agent or the coordinator writes
     # a note, the watcher copies the live task into state.json within
@@ -605,6 +634,7 @@ async def lifespan(_app: FastAPI):
         gpio_layer = gpio_module.start()
     yield
     watcher.stop()
+    scheduler_module.stop_scheduler()
     if gpio_layer is not None:
         gpio_layer.stop()
 
@@ -636,7 +666,7 @@ def list_api_tasks(
     full bodies. External agents use this to find work. They must
     not scan the vault folder directly."""
     _check_token(authorization)
-    _check_rate_limit()
+    _check_rate_limit(authorization)
     _check_home_mode()
     if status not in ("queued", "working", "blocked", "done"):
         raise HTTPException(status_code=400, detail="Bad status.")
@@ -652,7 +682,7 @@ def list_api_tasks(
 @app.get("/api/tasks/{task_id}")
 def get_api_task(task_id: str, authorization: Optional[str] = Header(None)) -> dict:
     _check_token(authorization)
-    _check_rate_limit()
+    _check_rate_limit(authorization)
     _check_home_mode()
     try:
         task = read_note(task_id)
@@ -671,7 +701,7 @@ def claim_api_task(
     claim, one agent. A task already claimed returns 409. A task
     that is not research or narration returns 403."""
     _check_token(authorization)
-    _check_rate_limit()
+    _check_rate_limit(authorization)
     _check_home_mode()
     _check_not_killed()
     try:
@@ -689,10 +719,23 @@ def claim_api_task(
         claim = claim_store.claim(task_id, agent_id)
     except ConsoleError as exc:
         raise HTTPException(status_code=exc.status, detail=exc.code) from None
-    update_status(task_id, "working")
-    note = read_note(task_id)
-    append_log(note, f"CLAIMED BY {agent_id}")
-    write_note(note)
+    # The claim is created, but the vault writes below can still fail
+    # (red/kill blocked the task between the read above and now, or a
+    # write failure). Without a rollback the client gets a 500 with no
+    # token while the task sits claimed for the 300 s TTL and nobody
+    # can re-claim it. Release the claim and report the real status.
+    try:
+        update_status(task_id, "working")
+        note = read_note(task_id)
+        append_log(note, f"CLAIMED BY {agent_id}")
+        write_note(note)
+    except VaultError as exc:
+        try:
+            claim_store.release(task_id, agent_id, claim["claim_token"])
+        except ConsoleError:
+            pass
+        status = 409 if exc.code == "bad_status" else 503
+        raise HTTPException(status_code=status, detail=exc.code) from None
     return {"task_id": task_id, "claim_token": claim["claim_token"], "expires_at": claim["expires_at"]}
 
 
@@ -703,7 +746,7 @@ def release_api_task(
     authorization: Optional[str] = Header(None),
 ) -> dict:
     _check_token(authorization)
-    _check_rate_limit()
+    _check_rate_limit(authorization)
     _check_home_mode()
     # Hold button_lock across the whole release, from the claim release
     # through the final write_note. on_kill takes the same lock, so a
@@ -751,8 +794,9 @@ def heartbeat_api_task(
     authorization: Optional[str] = Header(None),
 ) -> dict:
     _check_token(authorization)
-    _check_rate_limit()
+    _check_rate_limit(authorization)
     _check_home_mode()
+    _check_not_killed()
     try:
         claim = claim_store.heartbeat(
             task_id, body.get("agent_id", ""), body.get("claim_token", "")
@@ -771,18 +815,22 @@ def research_api_task(
     the caller. Max 20000 characters. The note must not contain a
     shell command, a secret, or a file path outside the vault."""
     _check_token(authorization)
-    _check_rate_limit()
+    _check_rate_limit(authorization)
     _check_home_mode()
     _check_not_killed()
     content = body.get("content", "")
+    title = body.get("title", "research")
+    task_id = body.get("task_id", "")
+    # The body is an untyped dict: a non-string content raised
+    # TypeError at len()/`in` and answered 500. Validate first.
+    if not isinstance(content, str) or not isinstance(title, str) or not isinstance(task_id, str):
+        raise HTTPException(status_code=400, detail="RESEARCH_REJECT")
     if len(content) > 20000:
         raise HTTPException(status_code=400, detail="RESEARCH_REJECT")
     if any(bad in content for bad in ("rm -rf", "curl ", "wget ", "sudo ")):
         raise HTTPException(status_code=400, detail="RESEARCH_REJECT")
-    name = write_research_note(
-        body.get("title", "research"), content, body.get("task_id", "")
-    )
-    return {"file": name, "task_id": body.get("task_id", "")}
+    name = write_research_note(title, content, task_id)
+    return {"file": name, "task_id": task_id}
 
 
 @app.post("/api/tasks/{task_id}/report")
@@ -796,10 +844,14 @@ def report_api_task(
     amount, ticker, or price. It does not set risk_check. It does
     not set approved_by. Max 5000 characters. No HTML, no scripts."""
     _check_token(authorization)
-    _check_rate_limit()
+    _check_rate_limit(authorization)
     _check_home_mode()
     _check_not_killed()
     content = body.get("content", "")
+    # The body is an untyped dict: a non-string content raised
+    # TypeError at len()/lower() and answered 500. Validate first.
+    if not isinstance(content, str):
+        raise HTTPException(status_code=400, detail="Bad report.")
     if len(content) > 5000 or "<script" in content.lower():
         raise HTTPException(status_code=400, detail="Bad report.")
     try:
@@ -808,9 +860,20 @@ def report_api_task(
         )
     except ConsoleError as exc:
         raise HTTPException(status_code=exc.status, detail=exc.code) from None
-    note = read_note(task_id)
-    append_log(note, f"REPORT by {body.get('agent_id', '')}: {content}")
-    write_note(note)
+    try:
+        note = read_note(task_id)
+    except VaultError:
+        raise HTTPException(status_code=404, detail="TASK_NOT_FOUND") from None
+    if note.status in ("blocked", "done"):
+        # A claim survives a red press until its TTL, so without
+        # this an agent could keep appending reports to a terminally
+        # blocked task. write_note has no terminal check of its own.
+        raise HTTPException(status_code=409, detail="TASK_BLOCKED")
+    try:
+        append_log(note, f"REPORT by {body.get('agent_id', '')}: {content}")
+        write_note(note)
+    except VaultError as exc:
+        raise HTTPException(status_code=503, detail=exc.code) from None
     return {"task_id": task_id, "reported": True}
 
 
@@ -818,7 +881,7 @@ def report_api_task(
 def state_api(authorization: Optional[str] = Header(None)) -> dict:
     """state.json, read only. Do not poll faster than once per second."""
     _check_token(authorization)
-    _check_rate_limit()
+    _check_rate_limit(authorization)
     return state_store.read()
 
 

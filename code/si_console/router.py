@@ -109,9 +109,14 @@ def allowed_worker_tiers(pane: Optional[str]) -> list[str]:
 
 
 def route(prompt: str, skill: str = "", pane: Optional[str] = None) -> RouteDecision:
-    """Pick a worker tier. A skill vote wins outright. Otherwise one
-    agreed tier wins; a conflict or no vote goes to the judge, then
-    to the T2 default."""
+    """Pick a worker tier. A skill vote wins outright, within the
+    tiers this pane may use. Otherwise one agreed tier wins; a
+    conflict or no vote goes to the judge, then to the T2 default.
+    A tier the pane forbids (T1 off, T2 allowlist none) is never
+    returned: the old code returned the skill vote unchecked, so a
+    T1-off pane routed `code` to T1 (whose plan is empty, so the
+    worker escalated for a pane-policy reason) and a T2-none pane
+    routed `research` to T2."""
     prompt = prompt or ""
     votes = _votes(prompt, skill)
     started = time.monotonic()
@@ -127,19 +132,44 @@ def route(prompt: str, skill: str = "", pane: Optional[str] = None) -> RouteDeci
         allowed = allowed_worker_tiers(pane)
         options = {t: TIER_DESCRIPTIONS[t] for t in allowed}
         reason = "conflict:" + ",".join(r for _, r in votes) if votes else "no_rule"
+        # The judge is a paid call, and it runs before models.complete
+        # checks the cost cap. When the cap is already hit, or spend
+        # cannot be verified, do not spend on a tie-break: use the
+        # default and let dispatch raise COST_CAP_HIT / TELEMETRY_ERROR.
         try:
-            picked = judge.decide_choice(
-                "Which worker tier should handle `request`? Choose the cheapest "
-                "tier that can do it well.",
-                options,
-                {"request": prompt[:4000], "skill": skill or "none"},
-                pane=pane or "",
-                purpose="route",
-                min_confidence=0.5,
-            )
-            decision = RouteDecision(picked.choice, f"{reason}->judge", judged=True)
-        except judge.JudgeError:
-            decision = RouteDecision(config.T2, f"{reason}->default")
+            capped = telemetry.daily_cost_usd_strict() >= config.DEEPSEEK_DAILY_CAP_USD
+        except Exception:  # noqa: BLE001 - spend unverifiable: fail closed
+            capped = True
+        if capped:
+            decision = RouteDecision(config.T2, f"{reason}->default-capped")
+        else:
+            try:
+                picked = judge.decide_choice(
+                    "Which worker tier should handle `request`? Choose the cheapest "
+                    "tier that can do it well.",
+                    options,
+                    {"request": prompt[:4000], "skill": skill or "none"},
+                    pane=pane or "",
+                    purpose="route",
+                    min_confidence=0.5,
+                )
+                decision = RouteDecision(picked.choice, f"{reason}->judge", judged=True)
+            except judge.JudgeError:
+                decision = RouteDecision(config.T2, f"{reason}->default")
+    # The judge only ever picks from `allowed`, but a skill vote, a
+    # single agreed vote and the T2 default can all name a tier the
+    # pane forbids. Filter here, once, for every path. Fall back to
+    # the cheapest allowed tier that can do real work (T2, then T3,
+    # then T1); T3 is never removed, so there is always one.
+    allowed = allowed_worker_tiers(pane)
+    if decision.tier not in allowed:
+        fallback = next(
+            (t for t in (config.T2, config.T3, config.T1) if t in allowed),
+            allowed[0],
+        )
+        decision = RouteDecision(
+            fallback, f"{decision.reason}->pane:{decision.tier}-denied"
+        )
     telemetry.record(kind="route", pane=pane or "", tier=decision.tier,
                      route_reason=decision.reason,
                      latency_ms=int((time.monotonic() - started) * 1000), ok=True)
