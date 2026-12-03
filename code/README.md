@@ -152,6 +152,37 @@ ranking from the committed CSVs, writes a recorded sequence to `state.json`,
 and the screens show a "recorded run" banner. No API key or network is needed.
 The replay is a deterministic script, not playback of a saved recording.
 
+## Run the sector rotation simulation
+
+Paper simulation only, not trading advice and not live trading. From `code/`:
+
+```
+python -m si_console.sim 2023
+```
+
+It steps through the weekly checkpoints of a year on the bundled price
+CSVs in `data/market/` (2019-2023, price only), computes the sector
+rotation target for each checkpoint (12-month return, enter top 3,
+exit below rank 5, equal weight, one portfolio vol target), and runs
+each move through the same coordinator, fixed menu, GUARD and approval
+gate as a live task, with a deterministic stand-in model. Each move
+waits for a real green press on the console: green runs it once, red
+rejects it, kill freezes the run, and a timeout never runs it. The
+screens show the checkpoint, the proposed move, the stand-in
+confidence and entropy, and the approval state. Each run is recorded
+to the JSONL recorder and the paper ledger goes to `sim_ledger.jsonl`
+next to it, so it can be replayed with `replay.run_recording()`.
+
+The strategy target comes from `si_console/sector_rules.py` when that
+module exists, and falls back to the implementation in `sim.py`, which
+follows the fund config (12-month return, no month skipped, absolute
+filter, enter 3 / exit 5, equal weight). The fallback uses a 0 percent
+T-bill hurdle and fills at the next trading day close, because no
+T-bill series and no open prices are bundled; the proposal says so.
+Use `--start YYYY-MM-DD --end YYYY-MM-DD` for a different window, and
+`--live` only when a real model path and the daily cost cap are wanted.
+No data before 1999 is ever used.
+
 ## Refresh the replay prices
 
 The CSVs are committed so the booth needs no network. To refresh them on a

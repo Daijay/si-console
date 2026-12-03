@@ -2,6 +2,29 @@
 
 Dated log of decisions and revisions. Newest first.
 
+## 2026-12-03, sector rotation simulation (paper only)
+- New `si_console/sim.py`: weekly paper simulation of the sector
+  rotation strategy through the real coordinator, fixed menu, GUARD
+  and approval gate, with a deterministic stand-in model and no live
+  model or network by default. Each checkpoint proposes a sector move
+  and waits for a real green press; red rejects, kill freezes, and a
+  timeout never runs the tool. The paper ledger goes to
+  `sim_ledger.jsonl`, and the coordinator's JSONL recorder keeps the
+  tool calls for replay. Paper simulation only, not trading advice
+  and not live trading. `tests/test_sim.py` (11).
+- The strategy target comes from the `sector_rules.target_holdings`
+  seam when that module exists, and falls back to the fund.yaml
+  rules in `sim.py` (12-month return, skip 0, enter top 3, exit
+  below rank 5, equal weight, 10 percent portfolio vol target). The
+  fallback uses a 0 percent T-bill hurdle and next-close fills,
+  because no T-bill series and no open prices are bundled; the
+  proposal says so. No data before 1999 is ever used; the loader
+  refuses it.
+- No changes to `coordinator.py`, `bridge.py`, `guard.py` or
+  `router.py`. No new approve/reject/kill routes. The screens show
+  the checkpoint, proposed move, stand-in confidence and entropy,
+  and approval state through the existing UI snapshot fields.
+
 ## 2026-12-03, remaining architecture gaps closed
 - `state_machine.py` owns IDLE / RUNNING / AWAITING_APPROVAL / KILLED with legal transitions; kill wins and only RESET leaves KILLED. `ui_snapshot` emits `machine_state`.
 - Default deny is on: `config.READ_ONLY_TOOLS` is the only set of tools allowed to run without a green press. A new SAFE tool is blocked until deliberately added.
