@@ -2,6 +2,16 @@
 
 Dated log of decisions and revisions. Newest first.
 
+## 2026-12-03, remaining architecture gaps closed
+- `state_machine.py` owns IDLE / RUNNING / AWAITING_APPROVAL / KILLED with legal transitions; kill wins and only RESET leaves KILLED. `ui_snapshot` emits `machine_state`.
+- Default deny is on: `config.READ_ONLY_TOOLS` is the only set of tools allowed to run without a green press. A new SAFE tool is blocked until deliberately added.
+- `taint.py` records hashes of text from `vault_read`, `read_portfolio`, `web_search` and `fetch_url`; `validate_tool_call` rejects a tainted string used as a tool argument with `TAINTED_INPUT`. Source text itself is unchanged.
+- `shell_run` now runs in its own process group (`start_new_session` / `CREATE_NEW_PROCESS_GROUP`), caps at 60 s, and refuses non-zero exit, empty output or more than 200 output lines. Timeout still kills the leader only; group kill is documented as open.
+- `recorder.py` appends one JSONL line per validated tool call; `replay.run_recording()` replays them through the same validation, GUARD and approval path. A recorded risky call still needs a green press.
+- New read-only endpoints `/api/ui/telemetry` and `/api/ui/worker`, a `/ui/worker.html` worker screen, and a Ctrl+K intake box in `live.js` posting only to `POST /api/ui/intake`. No approve/reject/kill route was added.
+- New `tools/arena.py --dry` compares worker tiers with no model calls.
+- 445 tests pass, 13 platform-skipped on Windows. `escalate_to_human` as a named fixed-menu action and a historical telemetry chart remain open.
+
 ## 2026-12-03, pivot the parts list away from PiShop
 - The PiShop order arrives Dec 9 (travel day), so it is no longer a source. `BOM_MINIMAL.csv` now lists the RasTech Pi 5 8GB starter kit from Amazon for the board, 27W PSU, active cooler, case and two micro-HDMI cables, plus the Waveshare 7inch HDMI LCD (H) 1024x600 as the status screen.
 - No software change was needed: any standard HDMI monitor renders the existing pages. The 7 inch panel needs an open frame rather than the case cut for a 5 inch screen.

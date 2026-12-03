@@ -97,6 +97,28 @@ DEEPSEEK_TIMEOUT_SECONDS = int(os.getenv("SI_DEEPSEEK_TIMEOUT_SECONDS", "30"))
 ZHIPU_SEARCH_ENGINE = os.getenv("ZHIPU_SEARCH_ENGINE", "").strip() or "search_std"
 ZHIPU_SEARCH_TIMEOUT_SECONDS = int(os.getenv("SI_ZHIPU_SEARCH_TIMEOUT_SECONDS", "15"))
 
+# --- Tool policy --------------------------------------------------------
+# Default deny: a SAFE tool must be on this read-only allow list to run
+# without a green press. A new tool is blocked until it is added here.
+# NEEDS APPROVAL tools are not on this list: they go through the gate.
+DEFAULT_DENY = True
+READ_ONLY_TOOLS = {
+    "vault_read",
+    "vault_list",
+    "read_portfolio",
+    "web_search",
+    "fetch_url",
+    "create_task_note",
+    "update_task_status",
+    "speak_sentence",
+    "show_message",
+}
+
+# Records of live tool calls, for the recording/replay player.
+RECORD_PATH = Path(
+    os.getenv("SI_RECORD_PATH", "").strip() or PROJECT_ROOT / "live_run.jsonl"
+)
+
 # --- GPIO ---------------------------------------------------------------
 # Only the Pi runs the GPIO layer. Off by default so a laptop or the
 # mockup server never touches pins. Set SI_GPIO_ENABLED=1 on the Pi

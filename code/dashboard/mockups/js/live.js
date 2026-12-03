@@ -119,6 +119,60 @@
     if (window.UI.paint) window.UI.paint();
   }
 
+  /* Ctrl+K opens a typed intake box. It queues a task only: there is
+     no approve, reject or kill route on the screens. */
+  function openIntake() {
+    if (!document.createElement || !document.body || !document.body.appendChild) return;
+    let box = document.getElementById ? document.getElementById("intake") : null;
+    if (!box) {
+      box = document.createElement("div");
+      box.id = "intake";
+      box.style.cssText = "position:fixed;inset:auto 0 0 0;z-index:99;background:#111;" +
+        "color:#eee;padding:12px;font:20px sans-serif;display:flex;gap:8px";
+      const input = document.createElement("input");
+      input.id = "intake-text";
+      input.placeholder = "buy XLK / sell XLK";
+      input.style.cssText = "flex:1;font:20px sans-serif;padding:6px";
+      const send = document.createElement("button");
+      send.textContent = "Queue";
+      send.style.cssText = "font:20px sans-serif;padding:6px 14px";
+      const status = document.createElement("span");
+      status.id = "intake-status";
+      const submit = async () => {
+        try {
+          const res = await fetch("/api/ui/intake", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ text: input.value }),
+          });
+          const data = await res.json();
+          status.textContent = data.status === "queued" ? "Queued" : (data.note || data.status);
+        } catch (err) {
+          status.textContent = "Offline";
+        }
+        input.value = "";
+      };
+      send.addEventListener ? send.addEventListener("click", submit) : null;
+      input.addEventListener
+        ? input.addEventListener("keydown", (e) => { if (e.key === "Enter") submit(); })
+        : null;
+      box.appendChild(input);
+      box.appendChild(send);
+      box.appendChild(status);
+      document.body.appendChild(box);
+    }
+    const field = document.getElementById("intake-text");
+    if (field && field.focus) field.focus();
+  }
+  document.addEventListener
+    ? document.addEventListener("keydown", (e) => {
+        if ((e.ctrlKey || e.metaKey) && String(e.key).toLowerCase() === "k") {
+          e.preventDefault();
+          openIntake();
+        }
+      })
+    : null;
+
   window.UI.state = "live";
   tick();
   setInterval(tick, 1000);

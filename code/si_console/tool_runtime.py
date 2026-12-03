@@ -13,11 +13,14 @@
 from __future__ import annotations
 
 import json
+import os
 import shlex
 from datetime import date
 from pathlib import Path
 
-from si_console import config, make_slides, models, outbox, router, websearch
+from si_console import config, make_slides, models, outbox, router, taint, websearch
+
+MAX_OUTPUT_LINES = 200
 from si_console.errors import ToolError, VaultError
 from si_console.guard import check_shell_command
 from si_console.replay import scenario_date
@@ -46,7 +49,7 @@ def vault_read(args: dict) -> dict:
         text = target.read_text(encoding="utf-8")
     except (OSError, UnicodeError) as exc:
         raise ToolError("VAULT_ERROR", f"Cannot read {args['path']}: {exc}") from None
-    return {"status": "read", "path": args["path"], "text": _clip(text)}
+    return {"status": "read", "path": args["path"], "text": taint.mark(_clip(text))}
 
 
 def vault_write(args: dict, task) -> dict:
@@ -94,6 +97,11 @@ def shell_run(args: dict) -> dict:
     check_shell_command(command)
     import subprocess
 
+    # Own process group: a child cannot signal or inherit the bridge's
+    # terminal, and a timeout can kill the whole group, not one pid.
+    group = {"start_new_session": True} if os.name == "posix" else {
+        "creationflags": subprocess.CREATE_NEW_PROCESS_GROUP
+    }
     try:
         done = subprocess.run(
             shlex.split(command),
@@ -101,9 +109,19 @@ def shell_run(args: dict) -> dict:
             text=True,
             timeout=min(int(args["timeout_seconds"]), 60),
             shell=False,
+            **group,
         )
     except (OSError, subprocess.SubprocessError) as exc:
         raise ToolError("TOOL_TIMEOUT", f"Command failed: {exc}") from None
+    # Verify the result. A non-zero exit, no output, or a runaway
+    # number of lines is a failed tool call, never a silent success.
+    output = (done.stdout or "") + (done.stderr or "")
+    if done.returncode != 0:
+        raise ToolError("TOOL_TIMEOUT", f"Command exited {done.returncode}.")
+    if not output.strip():
+        raise ToolError("BAD_OUTPUT", "Command produced no output.")
+    if len(output.splitlines()) > MAX_OUTPUT_LINES:
+        raise ToolError("BAD_OUTPUT", "Command produced too many lines.")
     return {
         "status": "ran",
         "command": command,
@@ -213,24 +231,43 @@ def read_portfolio(args: dict) -> dict:
         text = note.read_text(encoding="utf-8")
     except (VaultError, OSError) as exc:
         return {"status": "no_data", "mode": mode, "note": str(exc)}
-    return {"status": "read", "mode": mode, "text": _clip(text)}
+    return {"status": "read", "mode": mode, "text": taint.mark(_clip(text))}
 
 
 def web_search(args: dict) -> dict:
     try:
-        return websearch.web_search(
+        result = websearch.web_search(
             query=args["query"],
             count=int(args.get("count", 5)),
             freshness=args.get("freshness", "noLimit"),
             lang=args.get("lang", config.LANG),
         )
+        _mark_source_text(result)
+        return result
+    except ToolError:
+        raise
     except Exception as exc:
         raise ToolError("SOURCE_ERROR", f"Web search failed: {exc}") from None
 
 
+def _mark_source_text(value) -> None:
+    """Mark every string in a source result as tainted, without
+    changing the value that goes to the screen or the model."""
+    if isinstance(value, str):
+        taint.mark(value)
+    elif isinstance(value, dict):
+        for item in value.values():
+            _mark_source_text(item)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            _mark_source_text(item)
+
+
 def fetch_url(args: dict) -> dict:
     try:
-        return websearch.fetch_url(args["url"])
+        result = websearch.fetch_url(args["url"])
+        _mark_source_text(result)
+        return result
     except Exception as exc:
         raise ToolError("SOURCE_ERROR", f"Fetch failed: {exc}") from None
 

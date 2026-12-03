@@ -41,7 +41,7 @@ from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from si_console import approval, config, outbox, ui_snapshot
+from si_console import approval, config, intake, outbox, telemetry, ui_snapshot
 from si_console.errors import ConsoleError, VaultError
 from si_console.state_store import ClaimStore, StateStore
 from si_console.vault import (
@@ -831,6 +831,46 @@ def ui_state_api(request: Request) -> dict:
     if client not in ("127.0.0.1", "::1", "testclient"):
         raise HTTPException(status_code=403, detail="LOOPBACK_ONLY")
     return ui_snapshot.build(state_store)
+
+
+@app.get("/api/ui/telemetry")
+def ui_telemetry_api(request: Request) -> dict:
+    """Read-only telemetry view for the kiosk: today's spend, call
+    count and the newest judge metrics. Loopback only, no token."""
+    if (request.client.host if request.client else "") not in ("127.0.0.1", "::1", "testclient"):
+        raise HTTPException(status_code=403, detail="LOOPBACK_ONLY")
+    rows = telemetry.rows(limit=200)
+    return {
+        "cost": ui_snapshot._cost(rows),
+        "judge": ui_snapshot._judge(rows),
+        "calls": len(rows),
+    }
+
+
+@app.get("/api/ui/worker")
+def ui_worker_api(request: Request) -> dict:
+    """Last worker notes and judge metrics for the worker screen."""
+    if (request.client.host if request.client else "") not in ("127.0.0.1", "::1", "testclient"):
+        raise HTTPException(status_code=403, detail="LOOPBACK_ONLY")
+    from si_console import vault
+
+    notes = []
+    try:
+        for note in vault.list_tasks(agent="execution")[:5]:
+            notes.append({"id": note.id, "status": note.status, "summary": note.proposal})
+    except Exception:  # noqa: BLE001 - the screen degrades, the gate does not
+        pass
+    return {"notes": notes, "judge": ui_snapshot._judge(telemetry.rows(limit=50))}
+
+
+@app.post("/api/ui/intake")
+def ui_intake_api(payload: dict, request: Request) -> dict:
+    """Typed intake for the on-screen Ctrl+K box. This queues a task;
+    it never approves, rejects or kills anything."""
+    if (request.client.host if request.client else "") not in ("127.0.0.1", "::1", "testclient"):
+        raise HTTPException(status_code=403, detail="LOOPBACK_ONLY")
+    text = str(payload.get("text", ""))[:200]
+    return intake.submit(text)
 
 
 @app.get("/api/ui/health")

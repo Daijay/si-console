@@ -27,6 +27,8 @@ code/approval_request.json
 approval_request.json
 code/outbox.json
 outbox.json
+code/live_run.jsonl
+live_run.jsonl
 # local scratch
 *.log
 *.tmp

@@ -21,10 +21,11 @@
 
 from __future__ import annotations
 
+import json
 import time
 from datetime import date
 
-from si_console import config, outbox, rules_engine
+from si_console import config, outbox, recorder, rules_engine
 from si_console.errors import VaultError
 from si_console.state_store import StateStore
 from si_console.vault import (
@@ -147,6 +148,41 @@ def run(
         sleep(seconds)
 
     return {"state": store.read(), "ranking": result, "task_id": task.id}
+
+
+def run_recording(store: StateStore | None = None, sleep=None) -> dict:
+    """Play a recorded live run through the same validation, GUARD and
+    approval path the live call used. A recorded NEEDS APPROVAL tool
+    still waits for a green press; recording never bypasses the gate.
+    """
+    from si_console import coordinator
+    from si_console.guard import GuardState
+    from si_console.vault import read_note
+
+    events = recorder.load()
+    store = store or StateStore()
+    sleep = sleep if sleep is not None else time.sleep
+    ran = []
+    for event in events:
+        task_id = str(event.get("task_id", ""))
+        try:
+            task = read_note(task_id)
+        except Exception:
+            continue
+        call = {
+            "function": {
+                "name": event["tool"],
+                "arguments": json.dumps(event.get("args") or {}),
+            }
+        }
+        log: list = []
+        try:
+            coordinator._run_one_tool_call(call, task, GuardState(), log)
+        except Exception as exc:  # noqa: BLE001 - one bad call must not stop playback
+            log.append(f"replay failed: {type(exc).__name__}")
+        ran.append({"tool": event["tool"], "log": log})
+        sleep(0.01)
+    return {"calls": ran, "state": store.read()}
 
 
 def main() -> None:

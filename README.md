@@ -37,3 +37,4 @@ I came up with the idea and made the main decisions: the hardware, the open-fram
 
 ## What's next
 Christopher and I are each logging 5 to 6 hours a day while balancing IB. The plan is to get the design approved, order the parts, and finish the build by December 8, then take it to Maker Faire Shenzhen on December 11 to 14. We both want to travel there, show the project, and see Shenzhen. My biggest worry is running out of time to submit, especially waiting on design approval and parts shipping before the build.
+

@@ -13,7 +13,7 @@ from __future__ import annotations
 import datetime as dt
 from pathlib import Path
 
-from si_console import config, strings, telemetry
+from si_console import config, state_machine, strings, telemetry
 from si_console.errors import ConsoleError
 from si_console.state_store import StateStore
 from si_console.vault import VaultError, list_tasks, read_note
@@ -247,6 +247,7 @@ def build(store: StateStore | None = None, request: dict | None = None) -> dict:
         }
         snapshot = {
             "console_state": word,
+            "machine_state": state_machine.from_state(state),
             "round": int(task.round) if task else 0,
             "max_rounds": config.ROUND_LIMIT,
             "mode": str(state.get("mode", config.MODE)),

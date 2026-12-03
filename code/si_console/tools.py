@@ -410,8 +410,20 @@ def validate_tool_call(name: str, args: dict) -> None:
     tool = TOOLS.get(name)
     if tool is None:
         raise ToolError("BAD_ACTION", f"Unknown tool: {name}.")
+    if config.DEFAULT_DENY and tool.tag == SAFE and name not in config.READ_ONLY_TOOLS:
+        # Default deny. A new SAFE tool must be added to the read-only
+        # allow list deliberately; it never runs just because it has a
+        # schema. NEEDS APPROVAL tools still go through the gate.
+        raise ToolError(
+            "GUARD_BLOCK",
+            f"Tool {name!r} is not on the read-only allow list.",
+            remedy=f"Use one of: {', '.join(sorted(config.READ_ONLY_TOOLS))}.",
+        )
     if not isinstance(args, dict):
         raise ToolError("BAD_SCHEMA", f"Tool {name} args must be an object.")
+    from si_console import taint
+
+    taint.check_args(args)
     for field_name in tool.schema.get("required", []):
         if field_name not in args:
             raise ToolError(

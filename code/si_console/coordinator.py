@@ -18,7 +18,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
-from si_console import approval, config, models, tool_runtime
+from si_console import approval, config, models, recorder, tool_runtime
 from si_console.context import build_context
 from si_console.errors import GuardError, ModelError, ToolError, VaultError
 from si_console.guard import GuardState, check_tool
@@ -538,6 +538,12 @@ def _run_one_tool_call(call: dict, task: TaskNote, state: GuardState, log: list)
     # failure is a rejected round, not a crash: the loop can retry or
     # escalate. The result goes into the note log so the next round
     # and the screens can see what happened.
+    # Record only calls that passed validation, GUARD and the gate.
+    # A rejected or unapproved call never enters the replay file.
+    try:
+        recorder.append(name, args, task.id)
+    except Exception as exc:  # noqa: BLE001 - recording must not break a run
+        log.append(f"record failed: {type(exc).__name__}")
     try:
         result = tool_runtime.run(name, args, task)
     except ToolError as exc:
