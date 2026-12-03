@@ -223,6 +223,26 @@ REPLAY_CASH_RESERVE = _float_env("SI_REPLAY_CASH_RESERVE", 0.10)
 REPLAY_COST_PER_TRADE = _float_env("SI_REPLAY_COST_PER_TRADE", 0)
 REPLAY_LOOKBACK_DAYS = _int_env("SI_REPLAY_LOOKBACK_DAYS", 60)
 
+# Fund rules (Pod 1, base ruleset v3, locked). Ported from the fund
+# repo's config/fund.yaml, not invented here. Decisions happen at
+# month-end only; weekly runs only recheck the absolute filter and
+# can drop a holding, never add one. The numbers live here and the
+# sector rules module reads them at call time, so the engine and the
+# screen text cannot drift. See si_console/sector_rules.py.
+FUND_LOOKBACK_MONTHS = _int_env("SI_FUND_LOOKBACK_MONTHS", 12)
+FUND_SKIP_MONTHS = _int_env("SI_FUND_SKIP_MONTHS", 0)
+FUND_ENTRY_RANK = _int_env("SI_FUND_ENTRY_RANK", 3)
+FUND_EXIT_RANK = _int_env("SI_FUND_EXIT_RANK", 5)
+FUND_MIN_HISTORY_MONTHS = _int_env("SI_FUND_MIN_HISTORY_MONTHS", 13)
+FUND_VOL_TARGET_ANNUAL = _float_env("SI_FUND_VOL_TARGET_ANNUAL", 0.12)
+FUND_VOL_WINDOW_SHORT_DAYS = _int_env("SI_FUND_VOL_WINDOW_SHORT_DAYS", 21)
+FUND_VOL_WINDOW_LONG_DAYS = _int_env("SI_FUND_VOL_WINDOW_LONG_DAYS", 126)
+FUND_COST_BPS_PER_SIDE = _float_env("SI_FUND_COST_BPS_PER_SIDE", 5)
+FUND_MAX_WEIGHT_PER_ETF = _float_env("SI_FUND_MAX_WEIGHT_PER_ETF", 0.35)
+FUND_MAX_GROSS_LEVERAGE = _float_env("SI_FUND_MAX_GROSS_LEVERAGE", 1.0)
+FUND_TBILL_TERM_DAYS = _int_env("SI_FUND_TBILL_TERM_DAYS", 91)
+FUND_TBILL_DAY_COUNT = _int_env("SI_FUND_TBILL_DAY_COUNT", 360)
+
 # Prewritten bilingual sentences for the screens and for speech. A
 # tool picks an id from this file. Free text is never spoken.
 STRINGS_PATH = Path(
