@@ -108,6 +108,19 @@ def copy_finals():
 
 def main(argv):
     t0 = time.time()
+    # --no-render used to delete the committed renders: the output
+    # folder is wiped below, and the render step was then skipped, so
+    # a documented "fast" build silently destroyed render_*.png.
+    # Stash them first and put them back after the build.
+    render_stash = None
+    if "--no-render" in argv:
+        renders = os.path.join(OUT, "renders")
+        if os.path.isdir(renders):
+            import tempfile
+
+            render_stash = tempfile.mkdtemp(prefix="si-renders-")
+            for name in os.listdir(renders):
+                shutil.copy(os.path.join(renders, name), render_stash)
     if os.path.isdir(OUT):
         shutil.rmtree(OUT)
     os.makedirs(OUT)
@@ -144,6 +157,12 @@ def main(argv):
         render.render_all(parts)
     else:
         print("[6/6] renders skipped")
+        if render_stash:
+            renders = os.path.join(OUT, "renders")
+            os.makedirs(renders, exist_ok=True)
+            for name in os.listdir(render_stash):
+                shutil.copy(os.path.join(render_stash, name), renders)
+            shutil.rmtree(render_stash)
 
     ok = write_checks(results, sheets)
     for r in results:

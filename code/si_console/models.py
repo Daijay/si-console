@@ -232,7 +232,18 @@ def complete(
     # reaches the cap, no model call runs: raise COST_CAP_HIT and the
     # coordinator escalates instead of retrying. The narration tier
     # above costs nothing, so it is checked after it returns.
-    spent = telemetry.daily_cost_usd()
+    # The spend is read strictly: a telemetry database that cannot
+    # be read refuses the call instead of reporting $0 and letting
+    # the cap fail open.
+    try:
+        spent = telemetry.daily_cost_usd_strict()
+    except Exception as exc:
+        raise ModelError(
+            f"Cannot verify today's spend, refusing a paid call: {exc}",
+            remedy="Check the telemetry database, then retry.",
+            status=503,
+            code="TELEMETRY_ERROR",
+        ) from None
     if spent >= config.DEEPSEEK_DAILY_CAP_USD:
         raise ModelError(
             f"Daily cost cap reached: ${spent:.2f} of "

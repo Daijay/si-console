@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -19,6 +20,37 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 # SI_ENV_FILE points at another .env, e.g. to run the smoke check from
 # a second checkout. Default: code/.env next to si_console/.
 load_dotenv(os.getenv("SI_ENV_FILE", "").strip() or PROJECT_ROOT / ".env")
+
+
+def _int_env(name: str, default: int) -> int:
+    """Read an int from the environment. A typo in .env (e.g.
+    SI_ROUND_LIMIT=xyz) must fall back to the default with a warning,
+    not crash the import: every module imports config, so one bad
+    value used to stop the bridge, the coordinator and the smoke
+    check from starting at all."""
+    raw = os.getenv(name, "")
+    if raw is None or str(raw).strip() == "":
+        return default
+    try:
+        return int(str(raw).strip())
+    except ValueError:
+        print(f"WARN: {name}={raw!r} is not an integer; using default {default}",
+              file=sys.stderr)
+        return default
+
+
+def _float_env(name: str, default: float) -> float:
+    """Same fallback as _int_env, for float settings."""
+    raw = os.getenv(name, "")
+    if raw is None or str(raw).strip() == "":
+        return default
+    try:
+        return float(str(raw).strip())
+    except ValueError:
+        print(f"WARN: {name}={raw!r} is not a number; using default {default}",
+              file=sys.stderr)
+        return default
+
 
 # --- Vault ---------------------------------------------------------------
 # The vault is the single source of truth for tasks. It lives on the Pi.
@@ -83,9 +115,9 @@ DEEPSEEK_MODEL = os.getenv("DEEPSEEK_MODEL", "").strip()
 # means spend nothing: every paid call is refused with COST_CAP_HIT.
 # There is no "no cap" value; leave the default if the cap should not
 # bind. The narration tier costs nothing and is never capped.
-DEEPSEEK_DAILY_CAP_USD = float(os.getenv("SI_DEEPSEEK_DAILY_CAP_USD", "5.0"))
-DEEPSEEK_MAX_TOKENS = int(os.getenv("SI_DEEPSEEK_MAX_TOKENS", "2000"))
-DEEPSEEK_TIMEOUT_SECONDS = int(os.getenv("SI_DEEPSEEK_TIMEOUT_SECONDS", "30"))
+DEEPSEEK_DAILY_CAP_USD = _float_env("SI_DEEPSEEK_DAILY_CAP_USD", 5.0)
+DEEPSEEK_MAX_TOKENS = _int_env("SI_DEEPSEEK_MAX_TOKENS", 2000)
+DEEPSEEK_TIMEOUT_SECONDS = _int_env("SI_DEEPSEEK_TIMEOUT_SECONDS", 30)
 
 # --- Web search: Zhipu (Z.ai) Web Search API -----------------------------
 # Default research search, on the same key as GLM (GLM_API_KEY), so no
@@ -95,7 +127,7 @@ DEEPSEEK_TIMEOUT_SECONDS = int(os.getenv("SI_DEEPSEEK_TIMEOUT_SECONDS", "30"))
 # Z.ai endpoint (api.z.ai) only has search-prime and is picked
 # automatically when GLM_BASE_URL points there.
 ZHIPU_SEARCH_ENGINE = os.getenv("ZHIPU_SEARCH_ENGINE", "").strip() or "search_std"
-ZHIPU_SEARCH_TIMEOUT_SECONDS = int(os.getenv("SI_ZHIPU_SEARCH_TIMEOUT_SECONDS", "15"))
+ZHIPU_SEARCH_TIMEOUT_SECONDS = _int_env("SI_ZHIPU_SEARCH_TIMEOUT_SECONDS", 15)
 
 # --- GPIO ---------------------------------------------------------------
 # Only the Pi runs the GPIO layer. Off by default so a laptop or the
@@ -136,10 +168,7 @@ LED_DRIVER = os.getenv("SI_LED_DRIVER", "mosfet").strip().lower()
 STT_PROVIDER = os.getenv("SI_STT_PROVIDER", "faster-whisper").strip()
 STT_MODEL = os.getenv("SI_STT_MODEL", "base").strip()
 STT_MIC = os.getenv("SI_STT_MIC", "default").strip()
-try:
-    STT_MAX_SECONDS = int(os.getenv("SI_STT_MAX_SECONDS", "30"))
-except ValueError:
-    STT_MAX_SECONDS = 30
+STT_MAX_SECONDS = _int_env("SI_STT_MAX_SECONDS", 30)
 
 # --- Bridge API ----------------------------------------------------------
 # One token for external agents. A long random string, made at build time.
@@ -147,14 +176,14 @@ except ValueError:
 # Never in a task note. Never on screen. Never logged.
 BRIDGE_API_TOKEN = os.getenv("BRIDGE_API_TOKEN", "").strip()
 BRIDGE_HOST = os.getenv("SI_BRIDGE_HOST", "127.0.0.1")
-BRIDGE_PORT = int(os.getenv("SI_BRIDGE_PORT", "8001"))
-DASHBOARD_PORT = int(os.getenv("SI_DASHBOARD_PORT", "8000"))
+BRIDGE_PORT = _int_env("SI_BRIDGE_PORT", 8001)
+DASHBOARD_PORT = _int_env("SI_DASHBOARD_PORT", 8000)
 
 # --- Coordinator ---------------------------------------------------------
-ROUND_LIMIT = int(os.getenv("SI_ROUND_LIMIT", "3"))
-APPROVAL_TIMEOUT_SECONDS = int(os.getenv("SI_APPROVAL_TIMEOUT_SECONDS", "120"))
-STUCK_SECONDS = int(os.getenv("SI_STUCK_SECONDS", "300"))
-WATCHDOG_INTERVAL_SECONDS = int(os.getenv("SI_WATCHDOG_INTERVAL_SECONDS", "30"))
+ROUND_LIMIT = _int_env("SI_ROUND_LIMIT", 3)
+APPROVAL_TIMEOUT_SECONDS = _int_env("SI_APPROVAL_TIMEOUT_SECONDS", 120)
+STUCK_SECONDS = _int_env("SI_STUCK_SECONDS", 300)
+WATCHDOG_INTERVAL_SECONDS = _int_env("SI_WATCHDOG_INTERVAL_SECONDS", 30)
 
 # --- Modes and replay ----------------------------------------------------
 MODE = os.getenv("SI_MODE", "booth").strip()  # home or booth
@@ -167,10 +196,10 @@ LANG = os.getenv("SI_LANG", "en").strip()  # en or zh
 # max 3 sectors, 10 percent cash, 0 cost. The env overrides exist for
 # a bench run, not for the booth.
 REPLAY_REBALANCE = os.getenv("SI_REPLAY_REBALANCE", "weekly").strip()
-REPLAY_MAX_SECTORS = int(os.getenv("SI_REPLAY_MAX_SECTORS", "3"))
-REPLAY_CASH_RESERVE = float(os.getenv("SI_REPLAY_CASH_RESERVE", "0.10"))
-REPLAY_COST_PER_TRADE = float(os.getenv("SI_REPLAY_COST_PER_TRADE", "0"))
-REPLAY_LOOKBACK_DAYS = int(os.getenv("SI_REPLAY_LOOKBACK_DAYS", "60"))
+REPLAY_MAX_SECTORS = _int_env("SI_REPLAY_MAX_SECTORS", 3)
+REPLAY_CASH_RESERVE = _float_env("SI_REPLAY_CASH_RESERVE", 0.10)
+REPLAY_COST_PER_TRADE = _float_env("SI_REPLAY_COST_PER_TRADE", 0)
+REPLAY_LOOKBACK_DAYS = _int_env("SI_REPLAY_LOOKBACK_DAYS", 60)
 
 # Prewritten bilingual sentences for the screens and for speech. A
 # tool picks an id from this file. Free text is never spoken.
@@ -237,7 +266,7 @@ QWEN_MODEL = os.getenv("QWEN_MODEL", "").strip()
 # used when Jev does not respond within SI_JEV_TIMEOUT_SECONDS (see
 # judge.py). Pin the id from Model Studio's Hong Kong model list.
 QWEN_JUDGE_MODEL = os.getenv("QWEN_JUDGE_MODEL", "").strip()
-QWEN_JUDGE_TIMEOUT_SECONDS = int(os.getenv("SI_QWEN_JUDGE_TIMEOUT_SECONDS", "5"))
+QWEN_JUDGE_TIMEOUT_SECONDS = _int_env("SI_QWEN_JUDGE_TIMEOUT_SECONDS", 5)
 
 # Bailian decision model: the preferred Jev backup. Same System One API
 # as Jev (POST .../compatible-mode/v1/systemone), but only on the
@@ -249,7 +278,7 @@ QWEN_JUDGE_TIMEOUT_SECONDS = int(os.getenv("SI_QWEN_JUDGE_TIMEOUT_SECONDS", "5")
 BAILIAN_WORKSPACE_ID = os.getenv("BAILIAN_WORKSPACE_ID", "").strip()
 BAILIAN_REGION = os.getenv("BAILIAN_REGION", "").strip() or "cn-hongkong"
 BAILIAN_DECISION_MODEL = os.getenv("BAILIAN_DECISION_MODEL", "").strip() or "decision-model"
-BAILIAN_DECISION_TIMEOUT_SECONDS = int(os.getenv("SI_BAILIAN_DECISION_TIMEOUT_SECONDS", "5"))
+BAILIAN_DECISION_TIMEOUT_SECONDS = _int_env("SI_BAILIAN_DECISION_TIMEOUT_SECONDS", 5)
 
 
 def bailian_decision_url(workspace: str, region: str) -> str:
@@ -297,10 +326,10 @@ else:
     JEV_API_KEY = OPENROUTER_API_KEY
     JEV_URL = _jev_url or OPENROUTER_JEV_URL
 JEV_MODEL = os.getenv("JEV_MODEL", "").strip()
-JEV_TIMEOUT_SECONDS = int(os.getenv("SI_JEV_TIMEOUT_SECONDS", "5"))
+JEV_TIMEOUT_SECONDS = _int_env("SI_JEV_TIMEOUT_SECONDS", 5)
 
 # One timeout for every chat provider. DeepSeek keeps its own setting.
-PROVIDER_TIMEOUT_SECONDS = int(os.getenv("SI_PROVIDER_TIMEOUT_SECONDS", "30"))
+PROVIDER_TIMEOUT_SECONDS = _int_env("SI_PROVIDER_TIMEOUT_SECONDS", 30)
 
 # --- Model tiers ---------------------------------------------------------
 # Callers ask for a tier, never a model. The router in models.py walks
@@ -432,11 +461,9 @@ TELEMETRY_PATH = Path(
 # --- Scheduler -----------------------------------------------------------
 # APScheduler, one job per task. A job missed by less than 1 hour still
 # runs, missed runs are merged into one, and a job never overlaps itself.
-BRIEFING_HOUR = int(os.getenv("SI_BRIEFING_HOUR", "11"))
-BRIEFING_MINUTE = int(os.getenv("SI_BRIEFING_MINUTE", "0"))
-SCHEDULER_MISFIRE_GRACE_SECONDS = int(
-    os.getenv("SI_SCHEDULER_MISFIRE_GRACE_SECONDS", "3600")
-)
+BRIEFING_HOUR = _int_env("SI_BRIEFING_HOUR", 11)
+BRIEFING_MINUTE = _int_env("SI_BRIEFING_MINUTE", 0)
+SCHEDULER_MISFIRE_GRACE_SECONDS = _int_env("SI_SCHEDULER_MISFIRE_GRACE_SECONDS", 3600)
 
 # --- Allow lists ---------------------------------------------------------
 # Tickers the coordinator may use. Anything else is rejected with

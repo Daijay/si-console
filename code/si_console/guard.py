@@ -32,7 +32,10 @@ class GuardState:
     action the human pressed green for. A press for one tool never
     authorises a different tool, even on the same task: a failed tool
     leaves the approval in the note, and without the binding the
-    next tool would run on it for free.
+    next tool would run on it for free. The binding lives here as
+    data; it is enforced by the coordinator's fast-path check in
+    _run_one_tool_call, not by check_tool below, which never reads
+    these fields.
     """
 
     kill_active: bool = False

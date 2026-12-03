@@ -152,11 +152,22 @@ def run(
 def main() -> None:
     import sys
 
+    from si_console.vault import ensure_vault
+
     scenario = sys.argv[1] if len(sys.argv) > 1 else config.REPLAY_SCENARIO
     try:
+        # A fresh checkout has no vault yet. The replay is the offline
+        # demo path, so create the vault folders instead of crashing
+        # with a VaultError traceback (see vault.ensure_vault).
+        ensure_vault()
         result = run(scenario)
     except ValueError as exc:
         print(exc)
+        raise SystemExit(2) from None
+    except VaultError as exc:
+        print(f"Replay failed: {exc.message}")
+        if exc.remedy:
+            print(f"Fix: {exc.remedy}")
         raise SystemExit(2) from None
     print(f"Replay {scenario}: {result['ranking']['proposal_text']}")
     print(f"State written to {config.STATE_PATH}")

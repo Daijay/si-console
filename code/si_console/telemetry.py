@@ -68,7 +68,14 @@ _lock = threading.Lock()
 
 
 def estimate_cost(slot: str, input_tokens: int, output_tokens: int) -> float:
-    price_in, price_out = PRICES_PER_M.get(slot, (0.0, 0.0))
+    """Upper-bound cost of a call, from the price table. An unpriced
+    slot raises instead of returning $0: a future or renamed slot
+    used to be silently free in the cap accounting. record() catches
+    this and stores the row with a NULL cost, so the call is still
+    logged with its token counts."""
+    if slot not in PRICES_PER_M:
+        raise ValueError(f"No price for slot: {slot!r}.")
+    price_in, price_out = PRICES_PER_M[slot]
     return round((input_tokens * price_in + output_tokens * price_out) / 1_000_000, 8)
 
 
@@ -149,7 +156,12 @@ def record(
 ) -> None:
     """Write one row. kind is "chat", "judge" or "route"."""
     try:
-        cost = estimate_cost(slot, input_tokens, output_tokens)
+        try:
+            cost: float | None = estimate_cost(slot, input_tokens, output_tokens)
+        except ValueError:
+            # Unpriced slot: keep the row (tokens, latency, error)
+            # with a NULL cost instead of logging a silent $0.
+            cost = None
         with _lock:
             conn = _connect()
             try:
@@ -251,3 +263,33 @@ def daily_cost_usd() -> float:
     overshoot it by its own cost, and slot fallback can spend several
     calls before the next check."""
     return daily_spend()["usd"]
+
+
+def daily_cost_usd_strict() -> float:
+    """Like daily_cost_usd, but fail closed: a telemetry database
+    that cannot be read raises instead of returning $0. The lenient
+    daily_spend() returns 0.0 on any error, so enforcing the cap
+    against it meant a corrupt, locked or full-disk telemetry DB
+    silently disabled the daily cost cap (fail open). Cap
+    enforcement and the judge tie-break use this; the screen keeps
+    the lenient read, so a broken telemetry DB shows $0 instead of
+    taking the screens down."""
+    from si_console.errors import SourceError
+
+    start, end = _today_window_utc()
+    try:
+        conn = _connect()
+    except Exception as exc:  # noqa: BLE001 - re-raised as a typed error
+        raise SourceError("telemetry", f"Cannot read telemetry database: {exc}") from None
+    try:
+        cur = conn.execute(
+            "SELECT COALESCE(SUM(cost_usd), 0), COUNT(*) FROM model_calls"
+            " WHERE ts >= ? AND ts < ?",
+            (start, end),
+        )
+        total, _count = cur.fetchone()
+        return round(float(total or 0), 6)
+    except Exception as exc:  # noqa: BLE001 - re-raised as a typed error
+        raise SourceError("telemetry", f"Cannot read today's spend: {exc}") from None
+    finally:
+        conn.close()

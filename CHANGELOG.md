@@ -2,6 +2,55 @@
 
 Dated log of decisions and revisions. Newest first.
 
+## 2026-12-03, simulated-test pass: config, vault bootstrap, review fixes
+- 484 tests pass (was 385 on Dec 2; 441 before this pass). No live model
+  or Pi was used: laptop only, mocked providers, fake GPIO.
+- Config no longer crashes on a typo in .env: every numeric setting
+  (`SI_ROUND_LIMIT`, `SI_BRIDGE_PORT`, `SI_DEEPSEEK_DAILY_CAP_USD`, ...)
+  falls back to its default with a stderr warning instead of raising
+  ValueError at import and stopping the bridge, coordinator and smoke
+  check from starting. `tests/test_config_env.py` (3).
+- Fresh-checkout demo paths work: `python -m si_console.replay 2020`
+  and `python -m si_console.intake "buy XLK"` used to crash with a
+  VaultError traceback when the vault folder (or its tasks/ subfolder)
+  did not exist. `vault.ensure_vault()` now creates the folders for
+  those two entry points, `write_note` creates a missing tasks/ folder,
+  and both CLIs print a plain error and exit 2 on any remaining vault
+  failure instead of a traceback. The coordinator, bridge and library
+  writes still fail loudly on a missing vault root.
+  `tests/test_vault_bootstrap.py` (7).
+- Review fixes, `tests/test_review_fixes.py` (33): a poisoned note
+  (bad amount, list status, string depends_on) no longer crashes
+  `list_tasks` and the kill sweep; `ClaimStore` claims are serialised
+  by a lock, so concurrent claims yield exactly one winner;
+  `write_note` now enforces the conflict check its docstring always
+  promised (a stale copy can no longer resurrect a kill-blocked task);
+  the router never returns a tier the pane forbids and skips the paid
+  judge call once the cost cap is hit; the cost cap reads spend
+  strictly, so a broken telemetry database refuses paid calls
+  (TELEMETRY_ERROR) instead of reporting $0 and failing open, and an
+  unpriced slot raises in `estimate_cost` instead of costing $0;
+  malformed model tool calls are rejected as BAD_JSON, not TypeError;
+  the bridge rate limit is per token (as documented) and locked; claim
+  failures after the claim roll the claim back; a green press that
+  loses a race reports it instead of staying pending; research/report
+  reject non-string JSON with 400 and reports to a blocked task with
+  409; a corrupt approval timestamp cannot 500 the snapshot; the
+  scheduler is idempotent and now actually starts from the bridge
+  lifespan, so the daily summary runs.
+- `cad/build.py --no-render` used to delete the committed render PNGs
+  (the output folder is wiped, then renders were skipped). It now
+  stashes and restores them. CAD build verified on Python 3.12 with
+  cadquery 2.8.0: all 7 checks pass. Regenerated CAD outputs were not
+  committed (the STEP files are Git LFS pointers).
+- `.env.example` now documents 11 config names it was missing
+  (SI_REPLAY_*, SI_STRINGS_PATH, SI_APPROVAL_PATH, SI_OUTBOX_PATH,
+  SI_ZHIPU_SEARCH_TIMEOUT_SECONDS, BAILIAN_DECISION_URL, SI_ENV_FILE).
+- Not fixed in this pass (needs a decision, not a patch): a valid
+  fixed-menu JSON reply from the model is validated and then discarded,
+  burning a round each time; judge calls made outside the router
+  (`smoke --live` only) have no cap check.
+
 ## 2026-12-03, pivot the parts list away from PiShop
 - The PiShop order arrives Dec 9 (travel day), so it is no longer a source. `BOM_MINIMAL.csv` now lists the RasTech Pi 5 8GB starter kit from Amazon for the board, 27W PSU, active cooler, case and two micro-HDMI cables, plus the Waveshare 7inch HDMI LCD (H) 1024x600 as the status screen.
 - No software change was needed: any standard HDMI monitor renders the existing pages. The 7 inch panel needs an open frame rather than the case cut for a 5 inch screen.

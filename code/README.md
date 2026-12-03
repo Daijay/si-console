@@ -143,7 +143,7 @@ From `code/`: `python tools/booth_soak.py 200` runs 200 approval cycles
 (approve, reject, expire, kill) with fake pins and no model, and checks that
 `state.json`, the vault and the request file stay in sync.
 
-Last run 2026-12-02: 385 passed.
+Last run 2026-12-03: 484 passed.
 
 ## Run the offline replay
 

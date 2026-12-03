@@ -86,6 +86,22 @@ def _vault_root() -> Path:
     return root.resolve()
 
 
+def ensure_vault() -> Path:
+    """Create the vault root and its subfolders if they are missing.
+
+    Only the offline / demo entry points call this (replay and typed
+    intake): on a fresh checkout there is no vault yet, and a demo
+    should not need the Pi installer first. The coordinator, bridge
+    and library writes keep failing loudly on a missing vault root,
+    because there a missing vault is a real misconfiguration, not a
+    first run. Returns the resolved vault root."""
+    root = Path(config.VAULT_PATH)
+    for folder in (root, root / TASK_DIR, root / RESEARCH_DIR,
+                   root / PORTFOLIO_DIR, root / SLIDES_DIR, root / LOG_DIR):
+        folder.mkdir(parents=True, exist_ok=True)
+    return root.resolve()
+
+
 def _resolve_target(rel_path: str, root: Path) -> Path:
     """Resolve a vault relative path and confirm it stays inside the vault.
 
@@ -216,18 +232,44 @@ def parse_note(text: str, task_id: str = "") -> TaskNote:
         ) from None
     if not isinstance(front, dict):
         raise VaultError("bad_frontmatter", "Frontmatter is not a mapping.")
-    if front.get("status") not in STATUSES:
+    # A hand-edited or agent-written note can hold a wrong type
+    # (amount: abc, status: [queued], depends_on: abc). The old code
+    # let float()/int() raise ValueError and `in` raise TypeError,
+    # which list_tasks did not catch: one poisoned note then crashed
+    # every task listing, including the kill sweep that blocks
+    # working tasks. Bad values are a bad note: raise VaultError so
+    # the note is skipped like any other bad frontmatter.
+    if not isinstance(front.get("status"), str) or front.get("status") not in STATUSES:
         raise VaultError(
             "bad_status",
             f"Unknown status: {front.get('status')!r}.",
             remedy=f"Use one of: {sorted(STATUSES)}.",
         )
-    if front.get("agent") not in AGENTS:
+    if not isinstance(front.get("agent"), str) or front.get("agent") not in AGENTS:
         raise VaultError("bad_status", f"Unknown agent: {front.get('agent')!r}.")
     if front.get("risk_reason") and front["risk_reason"] not in REASON_CODES:
         raise VaultError(
             "bad_status", f"Unknown reason code: {front['risk_reason']!r}."
         )
+    depends_on = front.get("depends_on") or []
+    if isinstance(depends_on, str) or not isinstance(depends_on, list):
+        raise VaultError(
+            "bad_dependency",
+            "depends_on must be a list of task ids.",
+            remedy="Write depends_on as a YAML list, e.g. [task-1].",
+        )
+    for dep in depends_on:
+        if not isinstance(dep, str) or not TASK_ID_RE.fullmatch(dep):
+            raise VaultError("bad_dependency", f"Invalid depends_on id: {dep!r}.")
+    try:
+        amount = float(front.get("amount") or 0)
+        price = float(front.get("price") or 0)
+        priority = int(front.get("priority") or 2)
+        round_no = int(front.get("round") or 0)
+    except (TypeError, ValueError) as exc:
+        raise VaultError(
+            "bad_frontmatter", f"Frontmatter has a non-numeric field: {exc}"
+        ) from None
     return TaskNote(
         id=front.get("id", task_id),
         agent=front.get("agent", ""),
@@ -237,19 +279,19 @@ def parse_note(text: str, task_id: str = "") -> TaskNote:
         replay_date=front.get("replay_date") or "",
         created=front.get("created") or "",
         updated=front.get("updated") or "",
-        depends_on=list(front.get("depends_on") or []),
+        depends_on=list(depends_on),
         proposal=front.get("proposal") or "",
-        amount=float(front.get("amount") or 0),
+        amount=amount,
         ticker=front.get("ticker") or "",
-        price=float(front.get("price") or 0),
+        price=price,
         risk_check=front.get("risk_check") or "",
         risk_reason=front.get("risk_reason") or "",
         approved_by=front.get("approved_by") or "",
         approved_at=front.get("approved_at") or "",
         executed_at=front.get("executed_at") or "",
         lang=front.get("lang") or "en",
-        priority=int(front.get("priority") or 2),
-        round=int(front.get("round") or 0),
+        priority=priority,
+        round=round_no,
         body=match.group(2),
     )
 
@@ -286,6 +328,41 @@ def write_note(note: TaskNote, retry_once: bool = True) -> dict:
 
     root = _vault_root()
     target = _resolve_target(f"{TASK_DIR}/{note.id}.md", root)
+    # The tasks/ folder may not exist yet (fresh vault root, or a
+    # vault made by hand with only the root). Create it: without this
+    # the atomic write fails with FileNotFound and surfaces as a
+    # misleading "could not write after one retry". The root itself
+    # is still required by _vault_root above, so a missing vault
+    # still fails loudly instead of being silently created here.
+    target.parent.mkdir(parents=True, exist_ok=True)
+    # Conflict detection. The docstring used to promise this and the
+    # code never did it: a reader could overwrite a newer file with
+    # an older copy. The coordinator and the bridge are separate
+    # processes, so an in-process lock cannot cover the gap. Compare
+    # the note's `updated` (the timestamp it was read at) with the
+    # file's current `updated`: a mismatch means someone else wrote
+    # the note since this copy was read, and the write is refused
+    # with vault_conflict instead of clobbering the newer version.
+    # A kill block that landed between a read and a write is the
+    # case that matters: without this, the stale copy resurrects a
+    # kill-blocked task as working. A note with no `updated` (a
+    # fresh note that was never read from the file) skips the check.
+    if note.updated and target.is_file():
+        try:
+            current = parse_note(target.read_text(encoding="utf-8"), note.id)
+        except (VaultError, OSError, UnicodeDecodeError, ValueError, TypeError):
+            current = None
+        if (
+            current is not None
+            and current.updated
+            and current.updated != note.updated
+        ):
+            raise VaultError(
+                "vault_conflict",
+                f"{note.id}.md changed since it was read "
+                f"({note.updated} -> {current.updated}).",
+                remedy="Read the note again, merge the log lines, then write.",
+            )
     note.updated = utcnow_iso()
     text = note.render()
     try:
@@ -389,7 +466,7 @@ def list_tasks(status: str = "", agent: str = "") -> list[TaskNote]:
     for path in sorted(folder.glob("*.md"), reverse=True):
         try:
             note = parse_note(path.read_text(encoding="utf-8"), path.stem)
-        except (VaultError, OSError, UnicodeDecodeError):
+        except (VaultError, OSError, UnicodeDecodeError, ValueError, TypeError):
             continue
         if status and note.status != status:
             continue
