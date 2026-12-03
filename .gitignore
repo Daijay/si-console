@@ -32,3 +32,7 @@ live_run.jsonl
 # local scratch
 *.log
 *.tmp
+# demo runtime (generated apps, telemetry, screenshots)
+code/demo/*
+!code/demo/index.html
+demo-shot*.png

@@ -129,6 +129,16 @@ DEEPSEEK_TIMEOUT_SECONDS = _int_env("SI_DEEPSEEK_TIMEOUT_SECONDS", 30)
 ZHIPU_SEARCH_ENGINE = os.getenv("ZHIPU_SEARCH_ENGINE", "").strip() or "search_std"
 ZHIPU_SEARCH_TIMEOUT_SECONDS = _int_env("SI_ZHIPU_SEARCH_TIMEOUT_SECONDS", 15)
 
+# --- Demo orchestrators -------------------------------------------------
+# Off everywhere except the demo worktree. When on, the calculator app
+# writer is added to the read-only allow list: it writes only into the
+# demo sandbox and never touches the vault, the portfolio or GPIO.
+DEMO_MODE = os.getenv("SI_DEMO_MODE", "").strip().lower() in ("1", "true", "yes")
+DEMO_APP_DIR = Path(
+    os.getenv("SI_DEMO_APP_DIR", "").strip() or PROJECT_ROOT / "demo"
+)
+DEMO_MAX_USD = float(os.getenv("SI_DEMO_MAX_USD", "2.0"))
+
 # --- Tool policy --------------------------------------------------------
 # Default deny: a SAFE tool must be on this read-only allow list to run
 # without a green press. A new tool is blocked until it is added here.
@@ -145,6 +155,8 @@ READ_ONLY_TOOLS = {
     "speak_sentence",
     "show_message",
 }
+if DEMO_MODE:
+    READ_ONLY_TOOLS.add("write_demo_app")
 
 # Records of live tool calls, for the recording/replay player.
 RECORD_PATH = Path(

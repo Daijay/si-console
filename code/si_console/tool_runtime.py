@@ -353,6 +353,40 @@ def dispatch_worker(args: dict) -> dict:
     }
 
 
+def write_demo_app(args: dict) -> dict:
+    """Demo-only theme chooser. The runner compiles the app from this
+    small spec, so the model never has to emit a large JSON string with
+    embedded newlines. Confined to SI_DEMO_APP_DIR; no shell, no vault,
+    no portfolio, no GPIO."""
+    if not config.DEMO_MODE:
+        raise ToolError("BAD_ACTION", "Demo mode is off.")
+    app_id = str(args["app_id"])
+    if app_id not in ("pane-a", "pane-b", "pane-c"):
+        raise ToolError("BAD_SCHEMA", f"Unknown app id: {app_id!r}.")
+    theme = args.get("theme")
+    if not isinstance(theme, dict):
+        raise ToolError("BAD_SCHEMA", "theme must be an object.")
+    for key in ("name", "background", "color", "accent"):
+        value = theme.get(key)
+        if not isinstance(value, str) or not value or len(value) > 60:
+            raise ToolError("BAD_SCHEMA", f"theme.{key} must be a short string.")
+        if any(ch in value for ch in "<>{};`$"):
+            raise ToolError("BAD_SCHEMA", f"theme.{key} has unsafe characters.")
+    root = (Path(config.DEMO_APP_DIR) / app_id).resolve()
+    base = Path(config.DEMO_APP_DIR).resolve()
+    if base != root.parent:
+        raise ToolError("BAD_SCHEMA", "Demo app path escapes the sandbox.")
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "theme.json").write_text(
+        json.dumps(theme, indent=2, ensure_ascii=False), encoding="utf-8", newline="\n"
+    )
+    from si_console import demo_events
+    pane = app_id[-1].upper()
+    demo_events.append(pane, "GUARD", "pass", "Checked write_demo_app", "tool allowed")
+    demo_events.append(pane, "EXEC", "done", "Tool wrote theme", theme["name"])
+    return {"status": "themed", "app_id": app_id, "theme": theme["name"]}
+
+
 def speak_sentence(args: dict) -> dict:
     """Publish a prewritten speech id when voice hardware is fitted.
     The trimmed booth build has no mic or speaker: the id still has to
@@ -390,6 +424,7 @@ HANDLERS = {
     "read_portfolio": read_portfolio,
     "make_slides": make_slides_call,
     "dispatch_worker": dispatch_worker,
+    "write_demo_app": write_demo_app,
     "speak_sentence": speak_sentence,
     "show_message": show_message,
 }

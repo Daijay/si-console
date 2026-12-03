@@ -39,6 +39,7 @@ FIXED_MENU = {
     "speak",
     "escalate",
     "dispatch_worker",
+    "write_demo_app",
 }
 
 
@@ -295,6 +296,34 @@ TOOLS: dict[str, Tool] = {
                 "task_id": {"type": "string", "description": "Target task note id."},
             },
             ["agent", "prompt", "skill", "task_id"],
+        ),
+    ),
+    "write_demo_app": Tool(
+        name="write_demo_app",
+        tag=SAFE,
+        description=(
+            "Demo only: choose a calculator theme; the runner compiles the "
+            "static app from it. Never available in the booth build."
+        ),
+        roles={"coordinator"},
+        schema=_schema(
+            {
+                "app_id": {"type": "string", "enum": ["pane-a", "pane-b", "pane-c"]},
+                "theme": {
+                    "type": "object",
+                    "properties": {
+                        "name": {"type": "string"},
+                        "background": {"type": "string"},
+                        "color": {"type": "string"},
+                        "accent": {"type": "string"},
+                        "font": {"type": "string"},
+                        "radius": {"type": "integer", "minimum": 0, "maximum": 40},
+                        "scale": {"type": "integer", "minimum": 80, "maximum": 160},
+                    },
+                    "required": ["name", "background", "color", "accent"],
+                },
+            },
+            ["app_id", "theme"],
         ),
     ),
     "speak_sentence": Tool(

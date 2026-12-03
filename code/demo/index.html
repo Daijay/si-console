@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SI Console — Three Orchestrators</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin:0; background:#0b0d12; color:#e8eaf1; font:14px/1.5 system-ui,sans-serif; }
+  header { display:flex; align-items:center; gap:18px; padding:10px 18px; background:#141822;
+           border-bottom:1px solid #262c3b; }
+  header h1 { font-size:15px; margin:0; letter-spacing:.04em; }
+  header .spacer { flex:1; }
+  .cost { font:600 13px ui-monospace,monospace; color:#7ee0a5; }
+  header button { background:#5b6cff; color:#fff; border:0; border-radius:8px;
+                  padding:7px 13px; font-weight:700; cursor:pointer; }
+  .grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); height:calc(100vh - 45px); }
+  .cell { display:flex; flex-direction:column; min-width:0; border-right:1px solid #262c3b; }
+  .cell:last-child { border-right:0; }
+  .label { display:flex; justify-content:space-between; gap:8px; padding:6px 10px;
+           background:#10141d; border-bottom:1px solid #262c3b; font-size:12px; }
+  .label b { color:#8fa0ff; letter-spacing:.1em; }
+  .label span { color:#93a0b5; font-family:ui-monospace,monospace; }
+  .agents { height:150px; padding:8px 10px; background:#0e1118;
+            border-bottom:1px solid #262c3b; overflow:hidden; }
+  .nodes { display:flex; gap:5px; }
+  .node { flex:1; text-align:center; font:700 10px ui-monospace,monospace;
+          padding:5px 2px; border:1px solid #2a3142; border-radius:5px;
+          color:#667085; background:#151a24; letter-spacing:.06em; }
+  .node.on { color:#0b0d12; background:#7ee0a5; border-color:#7ee0a5; }
+  .node.wait { color:#ffcf6b; border-color:#ffcf6b; }
+  .node.bad { color:#ff8189; border-color:#ff8189; }
+  .now { margin-top:8px; font:600 12px ui-monospace,monospace; color:#e8eaf1;
+         min-height:18px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .detail { color:#93a0b5; font:11px ui-monospace,monospace; min-height:16px;
+            white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .log { margin-top:6px; height:58px; overflow:hidden; color:#6f7b90;
+         font:10px/1.45 ui-monospace,monospace; }
+  .log div { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .live { color:#ff5a5f; font-weight:800; animation:pulse 1s infinite; }
+  @keyframes pulse { 50% { opacity:.25; } }
+  iframe { flex:1; width:100%; border:0; background:#fff; }
+</style>
+</head>
+<body>
+<header>
+  <h1>SI CONSOLE / ORCHESTRATOR DEMO</h1>
+  <div class="spacer"></div>
+  <div class="cost" id="cost">loading usage…</div>
+  <button onclick="location.reload()">Replay</button>
+</header>
+<div class="grid">
+  <div class="cell">
+    <div class="label"><b>PANE A</b><span id="u-a">—</span></div>
+    <div class="agents" data-pane="a">
+      <div class="nodes"><div class="node" data-node="COORD">COORD</div>
+        <div class="node" data-node="GUARD">GUARD</div>
+        <div class="node" data-node="EXEC">EXEC</div>
+        <div class="node" data-node="APP">APP</div></div>
+      <div class="now"><span class="live">● LIVE</span> <span class="msg">waiting…</span></div>
+      <div class="detail"></div><div class="log"></div>
+    </div>
+    <iframe src="apps/pane-a/" title="Pane A calculator"></iframe>
+  </div>
+  <div class="cell">
+    <div class="label"><b>PANE B</b><span id="u-b">—</span></div>
+    <div class="agents" data-pane="b">
+      <div class="nodes"><div class="node" data-node="COORD">COORD</div>
+        <div class="node" data-node="GUARD">GUARD</div>
+        <div class="node" data-node="EXEC">EXEC</div>
+        <div class="node" data-node="APP">APP</div></div>
+      <div class="now"><span class="live">● LIVE</span> <span class="msg">waiting…</span></div>
+      <div class="detail"></div><div class="log"></div>
+    </div>
+    <iframe src="apps/pane-b/" title="Pane B calculator"></iframe>
+  </div>
+  <div class="cell">
+    <div class="label"><b>PANE C</b><span id="u-c">—</span></div>
+    <div class="agents" data-pane="c">
+      <div class="nodes"><div class="node" data-node="COORD">COORD</div>
+        <div class="node" data-node="GUARD">GUARD</div>
+        <div class="node" data-node="EXEC">EXEC</div>
+        <div class="node" data-node="APP">APP</div></div>
+      <div class="now"><span class="live">● LIVE</span> <span class="msg">waiting…</span></div>
+      <div class="detail"></div><div class="log"></div>
+    </div>
+    <iframe src="apps/pane-c/" title="Pane C calculator"></iframe>
+  </div>
+</div>
+<script>
+fetch('results.json').then(function (r) { return r.json(); }).then(function (data) {
+  var total = 0, calls = 0;
+  ['A','B','C'].forEach(function (p) {
+    var u = data[p] || {};
+    var el = document.getElementById('u-' + p.toLowerCase());
+    if (el) el.textContent = (u.theme || 'theme') + ' · ' + (u.calls || 0) + ' calls · ' +
+      (u.tokens || 0) + ' tokens · $' + Number(u.cost_usd || 0).toFixed(4);
+    total += Number(u.cost_usd || 0); calls += Number(u.calls || 0);
+  });
+  document.getElementById('cost').textContent = calls + ' model calls · $' + total.toFixed(4) + ' total';
+}).catch(function () { document.getElementById('cost').textContent = 'usage unavailable'; });
+
+['a','b','c'].forEach(function (p) {
+  var box = document.querySelector('.agents[data-pane="' + p + '"]');
+  var seen = 0;
+  setInterval(function () {
+    fetch('apps/pane-' + p + '/events.json?t=' + Date.now())
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        var events = Array.isArray(data) ? data : (data.events || []);
+        if (events.length < seen) {
+          seen = 0;
+          box.querySelector('.log').innerHTML = '';
+          box.querySelector('.live').textContent = '● LIVE';
+          box.querySelector('.live').style.color = '#ff5a5f';
+        }
+        for (; seen < events.length; seen++) {
+          var e = events[seen];
+          box.querySelector('.msg').textContent = e.agent + ': ' + e.label;
+          box.querySelector('.detail').textContent = e.detail || '';
+          var node = box.querySelector('[data-node="' + e.agent + '"]');
+          if (node) {
+            node.className = 'node ' + (e.status === 'pass' || e.status === 'done' ? 'on' :
+              e.status === 'blocked' ? 'bad' : 'wait');
+          }
+          var line = document.createElement('div');
+          line.textContent = '› ' + e.agent + ' ' + e.label;
+          var log = box.querySelector('.log');
+          log.insertBefore(line, log.firstChild);
+          while (log.children.length > 4) log.removeChild(log.lastChild);
+          if (e.agent === 'APP' && e.status === 'done') {
+            box.querySelector('.live').textContent = '● DONE';
+            box.querySelector('.live').style.color = '#7ee0a5';
+          }
+        }
+      }).catch(function (err) { box.querySelector('.msg').textContent = 'events error: ' + err; });
+  }, 400);
+});
+</script>
+</body>
+</html>

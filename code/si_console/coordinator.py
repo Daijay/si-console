@@ -172,6 +172,12 @@ def run_task(task_id: str, guard_state: GuardState, pane: str | None = None) -> 
                 pane=pane,
                 route_reason=f"orchestrator task {task_id}",
             )
+            if config.DEMO_MODE:
+                from si_console import demo_events
+                demo_events.append(
+                    pane, "COORD", "working", f"Round {rounds}: model call",
+                    f"{reply.provider}/{reply.model}",
+                )
         except ModelError as exc:
             # One retry, then block. Do not retry forever. In booth
             # mode the recorded fallback takes over after this.
