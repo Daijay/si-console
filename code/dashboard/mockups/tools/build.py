@@ -10,7 +10,7 @@ import re
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent.parent
-SCREENS = {"mini": (800, 480), "monitor": (1920, 1080)}
+SCREENS = {"mini": (1024, 600), "monitor": (1920, 1080)}
 
 strings = json.loads((HERE.parent / "strings.json").read_text(encoding="utf-8"))
 table = {lang: strings[lang] for lang in ("en", "zh")}

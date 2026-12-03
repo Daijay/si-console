@@ -40,6 +40,15 @@
   const COST = { usd: 0.042, cap: 5, calls: 11 };
   const JUDGE = { score: 0.86, tier: "T2" };
 
+  /* Sector rotation checkpoint: the shape GET /api/ui/state returns
+     for a sim task. The proposal text is what the sim wrote on the
+     task note; confidence is the newest judge score. */
+  const SECTOR = {
+    checkpoint: "2023-06-30", source: "sector_rules",
+    proposal: "Paper simulation 2023-06-30 (sector_rules rules). Paper simulation only, not trading advice. Target: XLK 34%, XLV 33%, XLY 33%. Cash weight 0%. Fill at the next trading day close (the fund fills at the next open).",
+    ticker: "XLK", invested: 1, confidence: 0.86, approval: "pending",
+  };
+
   /* Graph edges: you-coord, coord-a1, coord-a2, a2-guard (also a1-guard), guard-button */
   const base = {
     layout: "status", word: "ui_w_ready", round: 0, max: 3, mode: "booth", agents: OFF,
@@ -75,6 +84,19 @@
       edges: { "you-coord": "lit", "coord-a1": "active" },
     }),
     approval: approval(),
+    "sim-checkpoint": approval({
+      approval: Object.assign({}, ORDER, {
+        action: "ui_act_sim_buy", why: "ui_why_rank",
+        params: { ticker: "XLK", pct: "100%" },
+        command: 'run_python(script="sector_rules", date="2023-06-30")',
+      }),
+      sector: SECTOR,
+    }),
+    "sim-approved": after({
+      word: "ui_w_approved", sub: "ui_sub_approved", dots: true,
+      edges: { "you-coord": "lit", "coord-a2": "lit", "a2-guard": "lit", "guard-button": "lit" },
+      sector: Object.assign({}, SECTOR, { approval: "approved" }),
+    }, [E.green]),
     "approval-urgent": approval({ approval: Object.assign({}, ORDER, { secondsLeft: 9 }) }),
     "approval-medium": approval({
       agents: agents("done", "working", "off", "done"),

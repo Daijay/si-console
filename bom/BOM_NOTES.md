@@ -7,7 +7,7 @@ Prices in USD, to match the Fallen submission. Shipping is not included, except 
 The PiShop order arrives Dec 9, the travel day, so it cannot be used. `BOM_MINIMAL.csv` now sources the core from Amazon.ca instead:
 
 - **Pi 5 8GB, PSU, active cooler, case and two micro-HDMI cables** come from the RasTech starter kit (B0D41MDVXW), replacing five PiShop rows in one order.
-- **Status screen** is the Waveshare 7inch HDMI LCD (H) 1024x600 IPS (B077PLVZCX) from Amazon, replacing the PiShop 5 inch screen. It is a standard HDMI monitor; `mini.html` renders inside 1024x600 with no code change. The larger panel needs an open frame, not the case cut for a 5 inch screen.
+- **Status screen** is the Waveshare 7inch HDMI LCD (H) 1024x600 IPS (B077PLVZCX) from Amazon, replacing the PiShop 5 inch screen. It is a standard HDMI monitor; `mini.html` scales its 800x480 design 1.25x to fill 1024x600 (see `code/dashboard/mockups/theme/mini.css`). The larger panel needs an open frame, not the case cut for a 5 inch screen.
 - **Check the GaN supply** in the kit: after boot `vcgencmd get_throttled` must return `0x0`. If it reports undervoltage, switch to the official PSU when the PiShop order lands as a spare.
 - If the PiShop order has not shipped, cancel it. If it has, treat it as spares. Nothing in the build depends on it.
 

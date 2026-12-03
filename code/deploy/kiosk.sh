@@ -14,7 +14,7 @@
 #
 # Display targeting is the Pi's job, not this script's: the two HDMI
 # outputs are arranged by the Pi's display settings. SI_KIOSK_POSITION
-# is set per screen by its own systemd unit (mini 0,0, monitor 800,0),
+# is set per screen by its own systemd unit (mini 0,0, monitor 1024,0),
 # or by that unit's own env file (/etc/default/si-kiosk-mini,
 # /etc/default/si-kiosk-monitor). There is no shared position file:
 # one shared file cannot hold a per-screen value.

@@ -1,11 +1,11 @@
 # SI Console
 
-SI Console stands for Super Intelligence Console. It is a physical console that allows agentic orchestration. There is a push to talk mic, an English/Chinese toggle, LEDs, a 5 inch status screen and a monitor dashboard. This hardware project showcases the physical process of agentic orchestration, not just something that lives in your computer.
+SI Console stands for Super Intelligence Console. It is a physical console that allows agentic orchestration. There is a push to talk mic, an English/Chinese toggle, LEDs, a 7 inch status screen and a monitor dashboard. This hardware project showcases the physical process of agentic orchestration, not just something that lives in your computer.
 
 ![Hero render](docs/images/render_hero_R5.png)
 
 ## How to use it
-Press and hold the push to talk button and speak. The agents work, the LEDs show which agent is active, and the 5 inch screen shows status. Risky actions wait for you to press the green button. The red button rejects. The kill switch freezes everything. The toggle switches between English and Chinese.
+Press and hold the push to talk button and speak. The agents work, the LEDs show which agent is active, and the 7 inch screen shows status. Risky actions wait for you to press the green button. The red button rejects. The kill switch freezes everything. The toggle switches between English and Chinese.
 
 ## Why I made it
 I wanted agents that can't just run wild. Most AI agents live in a window on your computer, and if something goes wrong, the same software that's running away has to be the thing that stops it. A software approve button has that problem. If the agent or a prompt injection controls the software, it can press the button itself. So I put approval on a real button on its own wire. Nothing in the software can press it. The kill switch is a latching switch on its own pin, and the orchestrator stops everything when it is flipped. Right now that stop is read by software, so I want to wire it in series with the green button so approval is physically impossible while the kill switch is engaged. It also makes the demo physical, because a visitor can press the big green button themselves. For low-risk actions like read-only searches, I plan to add approve on the touchscreen, so risky things need the real button and safe things stay fast. This is my first hardware project.
@@ -14,7 +14,7 @@ I wanted agents that can't just run wild. Most AI agents live in a window on you
 ![Exploded view](docs/images/render_exploded_R5.png)
 ![Wiring diagram](blueprints/R5/wiring_diagram_R5.png)
 
-- Raspberry Pi 5 8GB, ULN2003 driver for the LEDs, GPIO buttons, 5 inch HDMI status screen, MSI portable monitor
+- Raspberry Pi 5 8GB, ULN2003 driver for the LEDs, GPIO buttons, 7 inch HDMI status screen, MSI portable monitor
 - Open frame on clear laser-cut acrylic, 2 sheets. The circuit is on a custom PCB, with perfboard as a backup.
 - Pin map: docs/GPIO_PIN_MAP.md
 ![PCB](docs/images/pcb_3d.png)

@@ -1,6 +1,12 @@
-/* 5 inch status screen, 800x480. 1 px = 0.135 mm. Smallest text: 24 px. */
-body { width: 800px; height: 480px; }
-#screen { position: relative; width: 800px; height: 480px; display: flex; flex-direction: column; overflow: hidden; }
+/* 7 inch status screen, 1024x600 (Waveshare 7inch HDMI LCD (H)).
+   The layout is still drawn at the original 800x480 design size and
+   scaled 1.25x to fill the panel height exactly (800 x 1.25 = 1000,
+   centred with 12 px bars each side). Scaling the design, instead of
+   resizing every rule, keeps the distance-tested proportions. The
+   full 1.28x width scale would push the 480 px height to 614 px and
+   clip the agent tiles. */
+body { width: 1024px; height: 600px; }
+#screen { position: relative; width: 800px; height: 480px; display: flex; flex-direction: column; overflow: hidden; margin: 0 auto; transform: scale(1.25); transform-origin: top center; }
 
 .bar { height: 52px; flex: none; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding: 0 12px 0 20px; border-bottom: 2px solid var(--line); font-size: 26px; }
 .bar .mode { color: var(--ink-2); }
