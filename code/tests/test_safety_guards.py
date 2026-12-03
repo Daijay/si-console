@@ -150,6 +150,8 @@ def test_task_note_write_spellings_rejected(vault):
     does not string-match it."""
     own = _make_task("2026-12-02-own-004")
     _make_task("2026-12-02-victim-004")
+    if sys.platform == "win32":
+        pytest.skip("directory symlinks need developer privilege on Windows")
     (vault / "log").symlink_to(vault / "tasks", target_is_directory=True)
     for path in (
         "vault/si-console/tasks/./2026-12-02-victim-004.md",

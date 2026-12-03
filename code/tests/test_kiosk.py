@@ -17,6 +17,11 @@ import pytest
 
 CODE_DIR = Path(__file__).resolve().parent.parent
 
+# kiosk.sh is a bash script run with fake POSIX binaries. These tests
+# describe the Pi service, which is Linux only; they are skipped on
+# Windows where bash and the fake executable bits are not available.
+pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="kiosk runs on the Pi (Linux)")
+
 
 def _render_unit(name: str, tmp_path: Path) -> Path:
     """Render a systemd template with test values."""

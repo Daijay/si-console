@@ -2,6 +2,12 @@
 
 Dated log of decisions and revisions. Newest first.
 
+## 2026-12-03, pivot the parts list away from PiShop
+- The PiShop order arrives Dec 9 (travel day), so it is no longer a source. `BOM_MINIMAL.csv` now lists the RasTech Pi 5 8GB starter kit from Amazon for the board, 27W PSU, active cooler, case and two micro-HDMI cables, plus the Waveshare 7inch HDMI LCD (H) 1024x600 as the status screen.
+- No software change was needed: any standard HDMI monitor renders the existing pages. The 7 inch panel needs an open frame rather than the case cut for a 5 inch screen.
+- The GaN supply must be checked at boot with `vcgencmd get_throttled`; it must return `0x0`. If it undervolts, use the official PSU from the late PiShop order as a spare.
+- Platform gates added to Linux-only tests: kiosk bash tests, the Vancouver-timezone test (`time.tzset`) and the directory-symlink guard test now skip on Windows. 428 passed, 13 skipped on Windows; nothing was hidden on the Pi.
+
 ## 2026-12-02, loop 3: cost cap, vault watcher, worker escalation (Step 11)
 - The daily cost cap is now enforced, not just displayed. `models.complete`
   raises COST_CAP_HIT before any slot call when today's spend (the same

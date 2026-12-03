@@ -1,16 +1,19 @@
 part,exact model,qty,where,notes
-Raspberry Pi 5 8GB,SC1112,1,ordered from PiShop.ca,Main computer.
-Pi 5 power supply,27W USB-C black SC1158,1,ordered from PiShop.ca,Powers the Pi. Do not power the monitor from the Pi.
-microSD 128GB,SanDisk Extreme SDSQXAA-128G-GN6MN,1,ordered from TopSelect.ca,OS code and price CSVs.
-Mini screen 5 inch,Waveshare 5inch HDMI LCD (H) 800x480,1,ordered from PiShop.ca,Status screen.
-Green button,uxcell 30mm momentary NO arcade button no light B07XYRD4LZ,1,ordered from Amazon.ca,Approve. 30mm mounting hole.
-Red button,uxcell 30mm momentary NO arcade button B07YJYDPZQ variant in red,1,ordered from Amazon.ca,Reject. Buy the red colour variant.
-Kill switch,DKARDU 22mm red mushroom latching 1NC B0C6QN7DL9,1,ordered from Amazon.ca,Must be latching and normally closed. Use the NC contacts.
-LED driver,IRLZ44N logic level N-channel MOSFET TO-220 10pcs B0D3Q24JH6,6,order from Amazon.ca,One per LED. Replaces the ULN2003AN. GPIO HIGH turns the LED on.
+Raspberry Pi 5 8GB,RasTech starter kit B0D41MDVXW Pi5 8GB board,1,Amazon.ca,Fast replacement for the PiShop order which arrives Dec 9.
+Pi 5 power supply,27W 5.1V 5A USB-C GaN in the RasTech kit,1,Amazon.ca,Third party GaN. Check vcgencmd get_throttled returns 0x0 after boot. Official PSU is a spare if needed.
+Active cooler,Included in RasTech kit,1,Amazon.ca,Official style PWM cooler. No separate RobotShop order needed.
+Pi case,Included in RasTech kit,1,Amazon.ca,Optional. May be left off during bench check with the cobbler attached.
+microSD 128GB,SanDisk Extreme SDSQXAA-128G-GN6MN,1,TopSelect order,Main card. The 64GB card in the RasTech kit is blank and is a spare.
+Micro HDMI cables,2 included in RasTech kit,2,Amazon.ca,Replaces the Best Buy axGear adapters.
+Status screen,Waveshare 7inch HDMI LCD (H) 1024x600 IPS B077PLVZCX,1,Amazon.ca,Replaces the PiShop 5 inch screen which arrives too late. Standard HDMI monitor. No software change.
+Green button,uxcell 30mm momentary NO arcade button no light B07XYRD4LZ,1,Amazon.ca,Approve. 30mm mounting hole.
+Red button,uxcell 30mm momentary NO arcade button B07YJYDPZQ variant in red,1,Amazon.ca,Reject. Buy the red colour variant.
+Kill switch,DKARDU 22mm red mushroom latching 1NC B0C6QN7DL9,1,Amazon.ca,Must be latching and normally closed. Use the NC contacts.
+LED driver,IRLZ44N logic level N-channel MOSFET TO-220 10pcs B0D3Q24JH6,6,Amazon.ca,One per LED. Replaces the ULN2003AN. GPIO HIGH turns the LED on.
 Status LEDs,green white blue yellow 5mm,4,included in LED kit,COORD green AGENT 1 white AGENT 2 blue GUARD yellow.
-Button LEDs,green and red from built in button LEDs or separate 5mm,2,included in LED kit,Glow comes from GPIO20 and GPIO21. No extra resistor on built in LEDs.
-Resistors,150 ohm 100 ohm 220 ohm 1/4W,1 kit,ordered from Amazon.ca,150 green 100 white and blue 220 yellow.
-Breadboard,MB-102 830 point,1,ordered from Amazon.ca,Prototype before soldering.
-Jumper wires,ELEGOO Dupont M-F M-M F-F,1,ordered from Amazon.ca,Wiring. Also replaces screw terminals on the breadboard.
-Perfboard,ELEGOO double sided prototype kit,1,ordered from Amazon.ca,Optional final board. Replaces the custom PCB.
+Button LEDs,green and red built into the buttons or separate 5mm,2,included in LED kit,Glow comes from GPIO20 and GPIO21. No extra resistor on built in LEDs.
+Resistors,150 ohm 100 ohm 220 ohm 1/4W,1 kit,Amazon.ca,150 green 100 white and blue 220 yellow.
+Breadboard,MB-102 830 point,1,Amazon.ca,Prototype before soldering.
+Jumper wires,ELEGOO Dupont M-F M-M F-F,1,Amazon.ca,Wiring. Also replaces screw terminals on the breadboard.
+Perfboard,ELEGOO double sided prototype kit,1,Amazon.ca,Optional final board. Replaces the custom PCB.
 API credits,DeepSeek Zhipu and Qwen,1,buy online,About 50 USD for the event.

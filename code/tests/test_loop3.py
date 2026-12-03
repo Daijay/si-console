@@ -169,6 +169,11 @@ def test_daily_cost_counts_evening_call_stamped_next_utc_day(vault, monkeypatch)
     import os
     import time as _time
 
+    # time.tzset does not exist on Windows. This test checks the
+    # Vancouver booth timezone specifically; run it on the Pi.
+    if not hasattr(_time, "tzset"):
+        pytest.skip("time.tzset is Linux only")
+
     monkeypatch.setenv("TZ", "America/Vancouver")
     _time.tzset()
     try:

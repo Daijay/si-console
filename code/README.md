@@ -95,7 +95,9 @@ with the bridge service stopped.
 ## Trimmed booth build
 
 The build uses green, red and kill buttons plus six IRLZ44N logic-level
-MOSFETs driving the LEDs, not a ULN2003. Both switch the LED low side and
+MOSFETs driving the LEDs, not a ULN2003. The Pi and PSU come from the
+RasTech Amazon kit and the status screen is a 7 inch 1024x600 HDMI panel;
+neither needs a code change. Both switch the LED low side and
 GPIO HIGH still turns it on, so no software change was needed. PTT, the
 language toggle and voice are off by default (`SI_PTT_ENABLED`,
 `SI_LANG_TOGGLE_ENABLED`, `SI_VOICE_ENABLED`); typed intake is the input path.
