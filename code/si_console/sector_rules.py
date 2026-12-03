@@ -22,9 +22,11 @@ from __future__ import annotations
 
 import bisect
 import calendar
+import csv
 import math
 import statistics
 from datetime import date
+from pathlib import Path
 
 # Universe order is the fund config order (config/fund.yaml,
 # universe.sector_etfs). Rank ties break in this order, matching
@@ -424,4 +426,166 @@ def rrg_filter(
         "weights": kept,
         "cash_weight": round(1.0 - sum(kept.values()), 4),
         "blocked": blocked,
+    }
+
+
+def _bundled_tbill_discount(checkpoint: date) -> float | None:
+    """Last DTB3 discount rate on or before the checkpoint.
+
+    Reads the bundled FRED series (code/data/market/DTB3.csv,
+    public domain, no key). None when the file is missing or has
+    no row on or before the checkpoint.
+    """
+    path = Path(__file__).resolve().parent.parent / "data" / "market" / "DTB3.csv"
+    try:
+        with open(path, newline="", encoding="utf-8") as handle:
+            discount = None
+            for row in csv.DictReader(handle):
+                day = date.fromisoformat(row["date"])
+                if day <= checkpoint:
+                    discount = float(row["discount"])
+                else:
+                    break
+            return discount
+    except (OSError, ValueError, KeyError):
+        return None
+
+
+def _portfolio_daily_returns(
+    history: dict[str, list[tuple[date, float]]],
+    held: list[str],
+    checkpoint: date,
+) -> list[float]:
+    """Equal-weight daily returns of the held set, up to checkpoint.
+
+    Aligned on dates common to every held ticker, oldest first.
+    Only closes on or before the checkpoint are used.
+    """
+    if not held:
+        return []
+    by_date: dict[str, dict[date, float]] = {}
+    for ticker in held:
+        by_date[ticker] = {
+            day: close
+            for day, close in sorted(history.get(ticker, []))
+            if day <= checkpoint
+        }
+    common = sorted(set.intersection(*(set(v) for v in by_date.values())))
+    if len(common) < 2:
+        return []
+    returns = []
+    for i in range(1, len(common)):
+        day_return = sum(
+            by_date[ticker][common[i]] / by_date[ticker][common[i - 1]] - 1.0
+            for ticker in held
+        ) / len(held)
+        returns.append(day_return)
+    return returns
+
+
+def target_holdings(
+    history: dict[str, list[tuple[date, float]]],
+    checkpoint: date,
+    current: set[str],
+    tbill_return: float | None = None,
+) -> dict:
+    """The sim seam: target holdings in the runner's shape.
+
+    Calls decide(), then applies the risk layer (apply_vol_target)
+    to the equal weights. Returns {"holdings": [{"ticker",
+    "weight", "reason"}], "ranked": [{"ticker", "return_12m",
+    "rank", "has_data"}], "cash_weight", "notes"}. Ranked lists
+    every sector: the decide() ranking first (has_data True), then
+    the rest (has_data False, rank continues for display only).
+    When tbill_return is None it is read from the bundled DTB3
+    series; when that is missing too the hurdle is unverifiable
+    and decide() keeps everything in cash, fail safe. The
+    checkpoint cadence is weekly: the console task governs, and
+    the fund's month-end decision is noted in decide()'s docstring.
+    """
+    if checkpoint < HISTORY_FLOOR:
+        raise ValueError("checkpoint is before 1999: sealed holdout")
+    if tbill_return is None:
+        discount = _bundled_tbill_discount(checkpoint)
+        tbill_return = (
+            tbill_window_return(discount, LOOKBACK_MONTHS)
+            if discount is not None
+            else None
+        )
+    result = decide(
+        history,
+        checkpoint,
+        prev_held=frozenset(current),
+        tbill_return=tbill_return,
+        skip_months=SKIP_MONTHS,
+        abs_filter=True,
+    )
+    held = result["held"]
+    daily = _portfolio_daily_returns(history, held, checkpoint)
+    risk = apply_vol_target(result["weights"], daily)
+    scaled = risk["weights"]
+    ranked: list[dict] = [
+        {
+            "ticker": entry["ticker"],
+            "return_12m": entry["momentum"],
+            "rank": entry["rank"],
+            "has_data": True,
+        }
+        for entry in result["ranked"]
+    ]
+    seen = {entry["ticker"] for entry in ranked}
+    extra: list[tuple[str, float | None]] = []
+    for ticker in SECTOR_TICKERS:
+        if ticker in seen:
+            continue
+        extra.append(
+            (
+                ticker,
+                momentum_for(
+                    sorted(history.get(ticker, [])),
+                    checkpoint,
+                    LOOKBACK_MONTHS,
+                    SKIP_MONTHS,
+                ),
+            )
+        )
+    extra.sort(
+        key=lambda item: (
+            -(item[1] if item[1] is not None else -99.0),
+            SECTOR_TICKERS.index(item[0]),
+        )
+    )
+    for i, (ticker, mom) in enumerate(extra):
+        ranked.append(
+            {
+                "ticker": ticker,
+                "return_12m": round(mom, 4) if mom is not None else None,
+                "rank": len(result["ranked"]) + i + 1,
+                "has_data": False,
+            }
+        )
+    holdings = [
+        {
+            "ticker": ticker,
+            "weight": round(weight, 4),
+            "reason": result["reasons"][ticker],
+        }
+        for ticker, weight in sorted(scaled.items())
+    ]
+    if tbill_return is not None:
+        hurdle_note = f"T-bill hurdle {tbill_return:+.1%} over 12m."
+    else:
+        hurdle_note = (
+            "No T-bill hurdle available, absolute filter kept all out."
+        )
+    notes = [
+        f"sector_rules: {hurdle_note}",
+        f"Vol scale {risk['vol_scale']:.2f}, cash {risk['cash_weight']:.0%}.",
+        "Weekly checkpoint.",
+    ]
+    return {
+        "holdings": holdings,
+        "ranked": ranked,
+        "cash_weight": risk["cash_weight"],
+        "notes": notes,
     }

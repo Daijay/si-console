@@ -196,13 +196,15 @@ def test_no_pre_1999_data(tmp_path):
         sim._load_history(data_dir)
 
 
-def test_rules_seam_falls_back_and_accepts_a_module(monkeypatch):
+def test_rules_seam_uses_real_module_and_falls_back(monkeypatch):
     history = sim._load_history()
     checkpoint = date(2023, 6, 30)
+    # sector_rules is installed: the real module runs, not the fallback.
     target, source = sim.target_holdings(history, checkpoint, set())
-    assert source == "fallback"
+    assert source == "sector_rules"
     assert target["holdings"]
     assert abs(sum(h["weight"] for h in target["holdings"]) + target["cash_weight"] - 1.0) < 0.01
+    assert any("sector_rules" in note for note in target["notes"])
 
     class FakeRules:
         @staticmethod
@@ -227,6 +229,30 @@ def test_rules_seam_falls_back_and_accepts_a_module(monkeypatch):
     monkeypatch.setitem(sys.modules, "si_console.sector_rules", BadRules)
     target, source = sim.target_holdings(history, checkpoint, set())
     assert source == "fallback"
+
+    # A module that raises falls back too.
+    class RaisingRules:
+        @staticmethod
+        def target_holdings(history, checkpoint, current):
+            raise RuntimeError("boom")
+
+    monkeypatch.setitem(sys.modules, "si_console.sector_rules", RaisingRules)
+    target, source = sim.target_holdings(history, checkpoint, set())
+    assert source == "fallback"
+
+    # No module at all falls back.
+    monkeypatch.setitem(sys.modules, "si_console.sector_rules", None)
+    target, source = sim.target_holdings(history, checkpoint, set())
+    assert source == "fallback"
+    assert any("Fallback" in note for note in target["notes"])
+
+
+def test_integrated_run_uses_sector_rules(env, monkeypatch):
+    _clock(monkeypatch, on_sleep=_press_green)
+    checkpoints = _three_checkpoints()
+    summary = sim.run(checkpoints, sleep=lambda s: None)
+    assert summary["checkpoints"] == 3
+    assert all(row["source"] == "sector_rules" for row in summary["ledger"])
 
 
 def test_full_year_2023_reports_real_numbers(env, monkeypatch):

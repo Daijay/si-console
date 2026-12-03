@@ -173,15 +173,20 @@ confidence and entropy, and the approval state. Each run is recorded
 to the JSONL recorder and the paper ledger goes to `sim_ledger.jsonl`
 next to it, so it can be replayed with `replay.run_recording()`.
 
-The strategy target comes from `si_console/sector_rules.py` when that
-module exists, and falls back to the implementation in `sim.py`, which
-follows the fund config (12-month return, no month skipped, absolute
-filter, enter 3 / exit 5, equal weight). The fallback uses a 0 percent
-T-bill hurdle and fills at the next trading day close, because no
-T-bill series and no open prices are bundled; the proposal says so.
-Use `--start YYYY-MM-DD --end YYYY-MM-DD` for a different window, and
-`--live` only when a real model path and the daily cost cap are wanted.
-No data before 1999 is ever used.
+The strategy target comes from `si_console/sector_rules.py`, which
+implements the fund config (12-month return, no month skipped,
+absolute filter against the T-bill return from the bundled DTB3
+series, enter 3 / exit 5, equal weight, 12 percent portfolio vol
+target). When that module is missing or its result fails the shape
+check, the fallback in `sim.py` runs the same rules and says so in
+the proposal. Fills happen at the next trading day close, because no
+open prices are bundled (the fund fills at the next open); the
+proposal says so. Checkpoints are weekly: the console task governs
+cadence, and the fund's month-end decision is the one place the
+console differs on purpose. Use `--start YYYY-MM-DD --end
+YYYY-MM-DD` for a different window, and `--live` only when a real
+model path and the daily cost cap are wanted. No data before 1999 is
+ever used.
 
 ## Refresh the replay prices
 
