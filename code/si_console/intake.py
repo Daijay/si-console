@@ -12,8 +12,9 @@ import sys
 from datetime import datetime, timezone
 
 from si_console import approval, config, outbox, voice_intents
+from si_console.errors import VaultError
 from si_console.state_store import StateStore
-from si_console.vault import TaskNote, create_task, list_tasks, new_task_body
+from si_console.vault import TaskNote, create_task, ensure_vault, list_tasks, new_task_body
 
 
 def submit(text: str, store: StateStore | None = None) -> dict:
@@ -55,7 +56,17 @@ def submit(text: str, store: StateStore | None = None) -> dict:
 
 
 def main() -> None:
-    result = submit(" ".join(sys.argv[1:]))
+    try:
+        # A fresh checkout has no vault yet. Typed intake is the
+        # offline demo path, so create the vault folders instead of
+        # crashing with a VaultError traceback (see vault.ensure_vault).
+        ensure_vault()
+        result = submit(" ".join(sys.argv[1:]))
+    except VaultError as exc:
+        print(f"Intake failed: {exc.message}")
+        if exc.remedy:
+            print(f"Fix: {exc.remedy}")
+        raise SystemExit(2)
     print(result.get("task_id") or result["note"])
     if result["status"] != "queued":
         raise SystemExit(1)

@@ -85,6 +85,12 @@ def _approval(request: dict, task, state: dict) -> dict | None:
     except (TypeError, ValueError):
         return None
     expires = requested + config.APPROVAL_TIMEOUT_SECONDS
+    try:
+        expires_iso = dt.datetime.fromtimestamp(expires, dt.timezone.utc).isoformat()
+    except (OverflowError, ValueError, OSError):
+        # A corrupt requested_at (huge value) used to raise
+        # OverflowError out of build() and 500 /api/ui/state.
+        return None
     seconds_left = max(0, int(expires - __import__("time").time()))
     risk = "high" if task.type == "order" else "medium"
     verdict = "ui_guard_pass" if task.risk_check == "pass" else "ui_guard_block"
@@ -104,7 +110,7 @@ def _approval(request: dict, task, state: dict) -> dict | None:
         "why": {"id": "ui_why_rank", "params": {}},
         "checks": checks,
         "verdict": verdict,
-        "expires_at": dt.datetime.fromtimestamp(expires, dt.timezone.utc).isoformat(),
+        "expires_at": expires_iso,
         "secondsLeft": seconds_left,
         "timeout": config.APPROVAL_TIMEOUT_SECONDS,
         "reject_proposed": False,
@@ -279,5 +285,5 @@ def build(store: StateStore | None = None, request: dict | None = None) -> dict:
             if snapshot[key] and not strings.has(snapshot[key], snapshot["lang"]):
                 snapshot["faults"]["vault"] = True
         return snapshot
-    except (ConsoleError, VaultError, OSError, ValueError, TypeError):
+    except (ConsoleError, VaultError, OSError, ValueError, TypeError, OverflowError):
         return dict(OFFLINE)

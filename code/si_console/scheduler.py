@@ -88,15 +88,23 @@ def start_scheduler() -> AsyncIOScheduler:
     the console does not advance on its own at the booth. The button
     press is the clock in interactive mode. Turn the tick on only for
     the auto demo, and say so on screen.
+
+    Idempotent: a second call returns the running scheduler instead
+    of raising ConflictingIdError on the daily_summary job id, so a
+    lifespan that runs twice (or a test that starts the app twice)
+    cannot crash the bridge.
     """
-    scheduler.add_job(
-        daily_summary_job,
-        CronTrigger(hour=config.BRIEFING_HOUR, minute=config.BRIEFING_MINUTE),
-        id="daily_summary",
-        misfire_grace_time=config.SCHEDULER_MISFIRE_GRACE_SECONDS,
-        coalesce=True,
-        max_instances=1,
-    )
+    if scheduler.running:
+        return scheduler
+    if scheduler.get_job("daily_summary") is None:
+        scheduler.add_job(
+            daily_summary_job,
+            CronTrigger(hour=config.BRIEFING_HOUR, minute=config.BRIEFING_MINUTE),
+            id="daily_summary",
+            misfire_grace_time=config.SCHEDULER_MISFIRE_GRACE_SECONDS,
+            coalesce=True,
+            max_instances=1,
+        )
     scheduler.start()
     return scheduler
 

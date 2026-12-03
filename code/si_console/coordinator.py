@@ -100,7 +100,12 @@ def validate_action(action: dict, task: TaskNote) -> None:
         if not isinstance(action["amount"], (int, float)) or action["amount"] < 0:
             raise ToolError("BAD_AMOUNT", "Amount must be a number, zero or more.")
     if name == "create_task":
-        for dep in action.get("depends_on") or []:
+        deps = action.get("depends_on")
+        if deps is not None and not isinstance(deps, list):
+            raise ToolError("BAD_SCHEMA", "depends_on must be a list of task ids.")
+        for dep in deps or []:
+            if not isinstance(dep, str):
+                raise ToolError("BAD_DEPENDENCY", f"depends_on id is not a string: {dep!r}.")
             try:
                 read_note(dep)
             except Exception:
@@ -426,12 +431,29 @@ def _run_one_tool_call(call: dict, task: TaskNote, state: GuardState, log: list)
     did not run (approval refused, killed, or the task went away):
     run_task uses it to spot a worker escalation.
     """
+    if not isinstance(call, dict):
+        raise ToolError("BAD_JSON", "Tool call is not a JSON object.")
     func = call.get("function", {})
+    if not isinstance(func, dict):
+        raise ToolError("BAD_JSON", "Tool call has no function object.")
     name = func.get("name", "")
-    try:
-        args = json.loads(func.get("arguments", "{}"))
-    except json.JSONDecodeError:
-        raise ToolError("BAD_JSON", "Tool arguments are not valid JSON.") from None
+    # Provider tool_calls arrive unvalidated: arguments may be a
+    # dict already, a JSON string, or a wrong type (None, int). The
+    # old code only caught JSONDecodeError, so a dict/None/int
+    # argument raised TypeError out of run_task instead of being a
+    # rejected round.
+    raw_args = func.get("arguments", "{}")
+    if isinstance(raw_args, dict):
+        args = raw_args
+    elif isinstance(raw_args, str):
+        try:
+            args = json.loads(raw_args)
+        except json.JSONDecodeError:
+            raise ToolError("BAD_JSON", "Tool arguments are not valid JSON.") from None
+    else:
+        raise ToolError("BAD_JSON", "Tool arguments are not a JSON object.")
+    if not isinstance(args, dict):
+        raise ToolError("BAD_JSON", "Tool arguments are not a JSON object.")
     validate_tool_call(name, args)
     # An agent may only act on its own task. The body runs on
     # args["task_id"], while GUARD and the approval request are bound
