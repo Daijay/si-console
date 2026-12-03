@@ -27,7 +27,11 @@
 # same checkpoint and the same current holdings, so the signal and
 # the proposal rank on one 12-month rule. The older rules_engine
 # script (60 trading day lookback) is still there for the replay
-# scenarios and is not used by this sim.
+# scenarios and is not used by this sim. Worker-tier dispatch
+# (dispatch_worker) is deliberately not exercised here: it routes
+# through the live router and model tiers, which the offline
+# deterministic sim does not run. It is covered by the existing
+# tests in tests/test_loop3.py, not by this sim.
 #
 # The strategy target comes from the rules seam below. It calls
 # sector_rules.target_holdings when that module exists, and falls
@@ -519,6 +523,10 @@ def _proposal_text(target: dict, source: str, checkpoint: date) -> str:
     else:
         lines.append("Target: hold cash. No sector passes the filter.")
     lines.append(f"Cash weight {target['cash_weight']:.0%}.")
+    lines.append(
+        "Fill at the next trading day close "
+        "(the fund fills at the next open)."
+    )
     for note in target.get("notes", []):
         lines.append(note)
     return " ".join(lines)

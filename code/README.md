@@ -183,10 +183,23 @@ the proposal. Fills happen at the next trading day close, because no
 open prices are bundled (the fund fills at the next open); the
 proposal says so. Checkpoints are weekly: the console task governs
 cadence, and the fund's month-end decision is the one place the
-console differs on purpose. Use `--start YYYY-MM-DD --end
-YYYY-MM-DD` for a different window, and `--live` only when a real
-model path and the daily cost cap are wanted. No data before 1999 is
-ever used.
+console differs on purpose. Worker-tier dispatch (`dispatch_worker`)
+is not exercised by this sim: it routes through the live router and
+model tiers, which the offline sim does not run. It is covered by
+the existing tests in `tests/test_loop3.py` only. Use
+`--start YYYY-MM-DD --end YYYY-MM-DD` for a different window, and
+`--live` only when a real model path and the daily cost cap are
+wanted. No data before 1999 is ever used.
+
+What the sim actually returns, on the bundled 2019-2023 prices
+(full calendar years, weekly checkpoints, every move green-pressed
+in tests): 2022 strategy -6.1% vs SPY -16.5% vs equal weight -9.8%;
+2023 strategy +11.1% vs SPY +24.4% vs equal weight +14.6%. It beats
+both baselines in the bear year and loses badly in the rally year.
+That is the honest result, not a claim of an edge: the overnight
+research found no sector rotation rule worth building yet, and this
+sim is the console running the agreed ruleset end to end, not proof
+that the ruleset wins.
 
 ## Refresh the replay prices
 
