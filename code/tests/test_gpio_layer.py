@@ -139,3 +139,32 @@ def test_lang_toggle_flips_language(layer, monkeypatch):
     backend.press(LANG_TOGGLE)
     assert config.LANG == "zh"
     assert store.read()["lang"] == "zh"
+
+
+def test_concurrent_green_presses_run_handler_once(layer):
+    """H17: the double-press guard is a lock, not a boolean. Eight
+    gpiozero callback threads firing at once must run the green
+    handler exactly once: the old boolean check-and-set let two
+    threads in before either set the flag."""
+    import threading
+
+    instance, backend, store, calls = layer
+    started = threading.Barrier(8)
+    done = threading.Event()
+    runs = []
+
+    def slow_green():
+        runs.append(1)
+        done.wait(timeout=5)
+
+    instance.handlers["green"] = slow_green
+    threads = [
+        threading.Thread(target=lambda: (started.wait(timeout=5), instance._on_green()))
+        for _ in range(8)
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=10)
+    done.set()
+    assert len(runs) == 1

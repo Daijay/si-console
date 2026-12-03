@@ -20,7 +20,9 @@ pydantic==2.12.0  # ASSUMED, FastAPI dependency, check at install
 PyYAML==6.0.3  # VERIFIED, transitive in Autumn audit, now listed directly
 python-dotenv==1.2.4  # VERIFIED, Autumn audit 2026-11-20
 APScheduler==3.11.3  # VERIFIED, Autumn audit 2026-11-20
-watchdog==4.0.2  # ASSUMED, vault watcher with inotify on Linux
+# watchdog removed: nothing imports it; the bridge vault watcher is
+# a 1 s poll fallback only (see bridge.py). Re-add it if an inotify
+# watcher is ever wired in.
 gpiozero==2.0.1  # ASSUMED, GPIO on Pi 5, does not run on a laptop
 python-pptx==1.0.2  # ASSUMED, slide maker
 pytest==8.3.0  # ASSUMED, tests only, not needed on the Pi at the booth

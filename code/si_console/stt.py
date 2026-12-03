@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import tempfile
 from pathlib import Path
@@ -25,6 +26,40 @@ from si_console.state_store import StateStore
 
 # One loaded model per id, so a second press does not reload it.
 _MODEL_CACHE: dict[str, object] = {}
+
+# The first PTT press downloads the model (base is about 140 MB) with
+# no disk check before this guard: on a full card the download failed
+# mid-press and the failure looked like a broken mic. Require 500 MB
+# free in the model cache before downloading.
+_MODEL_MIN_FREE_BYTES = 500 * 1024 * 1024
+
+
+def _model_cache_dir() -> Path:
+    """Where faster-whisper (via HuggingFace hub) stores models."""
+    home = os.environ.get("HF_HOME", "").strip()
+    if home:
+        return Path(home)
+    return Path.home() / ".cache" / "huggingface"
+
+
+def _check_model_disk_space() -> None:
+    """Refuse the first model download when the disk is too full to
+    hold it. Raises STTUnavailable, which takes the VOICE OFF path."""
+    target = _model_cache_dir()
+    while not target.exists():
+        parent = target.parent
+        if parent == target:
+            break
+        target = parent
+    try:
+        free = shutil.disk_usage(target).free
+    except OSError:
+        return
+    if free < _MODEL_MIN_FREE_BYTES:
+        raise STTUnavailable(
+            f"Not enough disk for the STT model: {free // (1024 * 1024)} MB free, "
+            f"need {_MODEL_MIN_FREE_BYTES // (1024 * 1024)} MB in {_model_cache_dir()}"
+        )
 
 
 class STTUnavailable(Exception):
@@ -84,6 +119,10 @@ def _transcribe_faster_whisper(path: str | Path, lang: str, model=None) -> str:
             ) from None
         model_id = model_name()
         if model_id not in _MODEL_CACHE:
+            # The first press downloads the model: check the disk
+            # first, so a full card reports VOICE OFF instead of a
+            # failed download that looks like a broken mic.
+            _check_model_disk_space()
             # A bad model id, a failed download or OOM is a backend
             # failure, not a crash: it takes the VOICE OFF path, and
             # the original error is chained for the log.

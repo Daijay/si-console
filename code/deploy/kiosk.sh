@@ -14,10 +14,14 @@
 #
 # Display targeting is the Pi's job, not this script's: the two HDMI
 # outputs are arranged by the Pi's display settings. SI_KIOSK_POSITION
-# is set per screen by its own systemd unit (mini 0,0, monitor 1024,0),
+# is set per screen by its own systemd unit (mini 0,0, monitor 1024,0:
+# the mini is the 7 inch 1024x600 panel, so the monitor starts at x=1024),
 # or by that unit's own env file (/etc/default/si-kiosk-mini,
 # /etc/default/si-kiosk-monitor). There is no shared position file:
 # one shared file cannot hold a per-screen value.
+# SI_KIOSK_SIZE sets --window-size when present (the mini unit sets
+# 1024,600); the monitor unit leaves it unset and Chromium fills its
+# screen. Confirm the session and the window placement on the real Pi.
 # SI_KIOSK_CHROMIUM overrides the binary search. SI_KIOSK_URL overrides
 # the page (for a test). SI_KIOSK_OZONE_PLATFORM sets Chromium's ozone
 # platform: the Pi 5 Bookworm default desktop is Wayland (labwc), and
@@ -58,9 +62,15 @@ if [[ -n "${SI_KIOSK_OZONE_PLATFORM:-}" ]]; then
   OZONE=(--ozone-platform="$SI_KIOSK_OZONE_PLATFORM")
 fi
 
+SIZE=()
+if [[ -n "${SI_KIOSK_SIZE:-}" ]]; then
+  SIZE=(--window-size="$SI_KIOSK_SIZE")
+fi
+
 exec "$CHROMIUM" --kiosk --noerrdialogs --disable-infobars \
   --disable-session-crashed-bubble --disable-features=Translate \
   --no-first-run --disable-sync \
   --user-data-dir="/tmp/si-kiosk-$SCREEN" \
   "${OZONE[@]}" \
+  "${SIZE[@]}" \
   --window-position="${SI_KIOSK_POSITION:-0,0}" "$URL"

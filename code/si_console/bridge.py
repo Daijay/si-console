@@ -617,10 +617,18 @@ async def lifespan(_app: FastAPI):
     _start_approval_loop()
     # The daily summary job. It used to have no caller at all, so the
     # summary never ran; start_scheduler is idempotent, so a second
-    # lifespan start cannot raise ConflictingIdError.
-    from si_console import scheduler as scheduler_module
+    # lifespan start cannot raise ConflictingIdError. A scheduler
+    # failure must never kill the bridge, so it only logs.
+    _sched_started = False
+    try:
+        from si_console import scheduler as scheduler_module
 
-    scheduler_module.start_scheduler()
+        if not scheduler_module.scheduler.running:
+            scheduler_module.start_scheduler()
+            _sched_started = True
+    except Exception as exc:  # noqa: BLE001 - scheduler is not on the boot path
+        log.warning("scheduler did not start: %s", exc)
+        scheduler_module = None  # type: ignore[assignment]
     # The vault watcher keeps the screens and LEDs following the vault
     # without anyone asking: an external agent or the coordinator writes
     # a note, the watcher copies the live task into state.json within
@@ -634,7 +642,11 @@ async def lifespan(_app: FastAPI):
         gpio_layer = gpio_module.start()
     yield
     watcher.stop()
-    scheduler_module.stop_scheduler()
+    if scheduler_module is not None and _sched_started:
+        try:
+            scheduler_module.stop_scheduler()
+        except Exception as exc:  # noqa: BLE001 - shutdown must not fail
+            log.warning("scheduler did not stop: %s", exc)
     if gpio_layer is not None:
         gpio_layer.stop()
 

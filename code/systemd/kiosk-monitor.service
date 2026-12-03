@@ -9,9 +9,11 @@
 # /etc/default/si-kiosk-monitor (created by install_pi.sh --kiosk).
 # There is no shared position file: one file cannot hold a per-screen
 # value. The position default assumes the mini screen is the leftmost
-# display (1024 px wide), so the monitor starts at x=1024. Confirm both
-# positions on the real Pi: the two HDMI outputs are arranged by
-# the Pi's display settings.
+# display. The mini is the Waveshare 7 inch 1024x600 panel (BOM_MINIMAL),
+# not the 5 inch screen the old text named, so the monitor starts at
+# x=1024. The old x=800 put the monitor window 224 px over the mini
+# screen. Confirm both positions on the real Pi: the two HDMI outputs
+# are arranged by the Pi's display settings.
 # DISPLAY=:0 assumes X11. The Pi 5 Bookworm default is Wayland; for a
 # Wayland session set SI_KIOSK_OZONE_PLATFORM=wayland and
 # WAYLAND_DISPLAY in the env file, or switch the Pi to X11. Confirm

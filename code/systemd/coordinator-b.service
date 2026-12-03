@@ -1,0 +1,25 @@
+# SI Console coordinator unit, arena pane B. TEMPLATE: @USER@ and
+# @CODE_DIR@ are filled in by deploy/install_pi.sh, like
+# coordinator.service. One process per pane; the pane is selected by
+# SI_COORDINATOR_PANE in this unit, not by editing .env per process.
+# Only coordinator.service (pane A) is enabled by default: start B
+# and C deliberately (sudo systemctl enable --now coordinator-b.service),
+# because all three share one vault and one .env. It does not touch
+# GPIO. It starts after the bridge, like pane A.
+[Unit]
+Description=SI Console coordinator, pane B
+After=bridge.service network-online.target time-sync.target
+Wants=network-online.target
+Requires=bridge.service
+
+[Service]
+Type=simple
+User=@USER@
+WorkingDirectory=@CODE_DIR@
+Environment=SI_COORDINATOR_PANE=B
+ExecStart=@CODE_DIR@/.venv/bin/python3 -m si_console.coordinator
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -21,6 +21,15 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 # a second checkout. Default: code/.env next to si_console/.
 load_dotenv(os.getenv("SI_ENV_FILE", "").strip() or PROJECT_ROOT / ".env")
 
+# config.yaml is NOT read by this code: .env is the only settings
+# source (config.yaml.example is a leftover). Warn instead of
+# silently ignoring a file the operator filled in by hand.
+if (PROJECT_ROOT / "config.yaml").is_file():
+    print(
+        "config: config.yaml exists but is not read; put settings in .env",
+        file=sys.stderr,
+    )
+
 
 def _int_env(name: str, default: int) -> int:
     """Read an int from the environment. A typo in .env (e.g.

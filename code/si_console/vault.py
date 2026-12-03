@@ -303,7 +303,12 @@ def _write_atomic(target: Path, text: str) -> None:
     fsync, rename to the live name, fsync the folder if the OS allows
     it. A crash mid-write leaves the original note intact. The bridge
     must ignore .tmp files. Never write directly to the live file.
+    The parent folder is created here: task writes used to fail with
+    VaultError on a fresh vault (or a new SI_VAULT_PATH) because only
+    the installer created vault/tasks/, while research notes already
+    mkdir'd their own folder and StateStore mkdir'd its parent.
     """
+    target.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=str(target.parent), suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
