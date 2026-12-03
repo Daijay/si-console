@@ -2,6 +2,24 @@
 
 Dated log of decisions and revisions. Newest first.
 
+## 2026-12-03, sector rotation sim: dispatch and fills labelled
+- Worker-tier dispatch is not exercised by the sim, stated plainly
+  in `sim.py` and `code/README.md`: `dispatch_worker` routes
+  through the live router and model tiers, which the offline
+  deterministic sim does not run. It stays covered by the existing
+  tests in `tests/test_loop3.py` only.
+- The fill deviation is now in the proposal itself, not just the
+  docs: every sim task note says the fill is at the next trading
+  day close while the fund fills at the next open
+  (`tests/test_sim.py` proves the wording is there).
+- `code/README.md` now reports the real sim numbers, good and bad:
+  2022 strategy -6.1% vs SPY -16.5% vs equal weight -9.8%; 2023
+  strategy +11.1% vs SPY +24.4% vs equal weight +14.6%. No claim
+  of an edge: the overnight research found no rule worth building
+  yet, and this sim runs the agreed ruleset end to end.
+- No changes to `coordinator.py`, `bridge.py`, `guard.py` or
+  `router.py`.
+
 ## 2026-12-03, sector rotation sim: one ranking, fund vol target
 - The signal step and the proposal now use one ranking: the stand-in
   calls `run_python` with the new `sector_rules` script (added to the

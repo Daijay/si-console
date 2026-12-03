@@ -299,6 +299,15 @@ def test_fallback_vol_scale_matches_fund_method():
     assert sim._vol_scale(short, date(2022, 1, 12), ["XLK"]) == 0.0
 
 
+def test_proposal_states_the_fill_deviation(env, monkeypatch):
+    _clock(monkeypatch, on_sleep=_press_green)
+    checkpoints = _three_checkpoints()[:1]
+    sim.run(checkpoints, sleep=lambda s: None)
+    note = read_note(f"sim-{checkpoints[0].isoformat()}")
+    assert "next trading day close" in note.proposal
+    assert "fund fills at the next open" in note.proposal
+
+
 def test_integrated_run_uses_sector_rules(env, monkeypatch):
     _clock(monkeypatch, on_sleep=_press_green)
     checkpoints = _three_checkpoints()
