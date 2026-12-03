@@ -949,7 +949,12 @@ def ui_intake_api(payload: dict, request: Request) -> dict:
 
 
 @app.get("/api/ui/health")
-def ui_health_api() -> dict:
+def ui_health_api(request: Request) -> dict:
+    """Health for the kiosk wait loop. Loopback only, like the other
+    /api/ui/* routes: in home mode the bridge binds the LAN address,
+    so an unauthenticated health route must not be reachable from it."""
+    if (request.client.host if request.client else "") not in ("127.0.0.1", "::1", "testclient"):
+        raise HTTPException(status_code=403, detail="LOOPBACK_ONLY")
     return {"status": "ok", "mode": config.MODE}
 
 

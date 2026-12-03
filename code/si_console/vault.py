@@ -251,6 +251,23 @@ def parse_note(text: str, task_id: str = "") -> TaskNote:
         raise VaultError(
             "bad_status", f"Unknown reason code: {front['risk_reason']!r}."
         )
+    # type, mode, lang and risk_check were taken verbatim, so a typo
+    # silently skipped the rules that read them: type "oder" skipped
+    # the order risk rule in guard.py, risk_check "maybe" skipped the
+    # fail block. Missing fields keep their defaults; a present but
+    # unknown value is a bad note and the note is skipped.
+    type_value = front.get("type") or ""
+    if type_value and type_value not in TYPES:
+        raise VaultError("bad_status", f"Unknown type: {type_value!r}.")
+    mode_value = front.get("mode") or "booth"
+    if mode_value not in MODES:
+        raise VaultError("bad_status", f"Unknown mode: {mode_value!r}.")
+    lang_value = front.get("lang") or "en"
+    if lang_value not in ("en", "zh"):
+        raise VaultError("bad_status", f"Unknown lang: {lang_value!r}.")
+    risk_value = front.get("risk_check") or ""
+    if risk_value not in RISK_CHECKS:
+        raise VaultError("bad_status", f"Unknown risk_check: {risk_value!r}.")
     depends_on = front.get("depends_on") or []
     if isinstance(depends_on, str) or not isinstance(depends_on, list):
         raise VaultError(

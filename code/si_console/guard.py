@@ -12,6 +12,8 @@
 
 from __future__ import annotations
 
+import re
+import shlex
 from dataclasses import dataclass, field
 
 from si_console import config
@@ -21,6 +23,19 @@ from si_console.vault import TaskNote
 # Characters that let one shell command chain, pipe, redirect, or
 # substitute another. None of them is needed by an allowed command.
 _SHELL_META = (";", "&", "|", "<", ">", "`", "$", "\n", "\r", "(", ")")
+
+# Commands that take no arguments at all. Anything after the command
+# name is denied, so "ls /etc" is refused even though "ls" is allowed.
+_SHELL_NO_ARGS = {
+    "ls",
+    "vcgencmd measure_temp",
+    "vcgencmd get_throttled",
+    "free",
+    "df",
+}
+
+# The only argument rules_engine.py takes: a full date or a scenario year.
+_DATE_ARG = re.compile(r"^\d{4}(-\d{2}-\d{2})?$")
 
 
 @dataclass
@@ -111,6 +126,12 @@ def check_order_execution(task: TaskNote, state: GuardState) -> None:
     3. executed_at must be blank. An order that already filled must
        never fill twice. Power loss must not cause a double fill.
     This is the check that stops a bug from spending paper money twice.
+
+    No production caller exists in this build: there is no live
+    order-execution path, only the paper sim (see docs/ARCHITECTURE.md
+    SAFETY). The check is kept, tested, and ready for the day a real
+    execution path is added; until then it must be called there, not
+    assumed to run.
     """
     if state.kill_active:
         raise GuardError(
@@ -154,10 +175,21 @@ def check_shell_command(command: str) -> None:
             "Shell command contains a control character (; & | < > ` $ or newline).",
             remedy="Run one allow listed command with plain arguments only.",
         )
-    # The allow list holds full command starts, not single words, so
-    # "python3 make_slides.py" is allowed but "python3" alone is not.
-    for allowed in config.ALLOWED_SHELL_COMMANDS:
-        if command.strip() == allowed or command.strip().startswith(allowed + " "):
+    # A prefix match alone used to allow any trailing arguments: "ls"
+    # allowed "ls /etc /home/pi", so an allowed command could read
+    # anywhere. Each command now pins its own arguments. Bare status
+    # commands take no arguments at all; rules_engine.py takes one
+    # date (YYYY-MM-DD or a 4-digit scenario year); make_slides.py
+    # takes a title and bullets, but no flag-style argument.
+    stripped = command.strip()
+    if stripped in _SHELL_NO_ARGS:
+        return
+    parts = shlex.split(stripped)
+    if len(parts) in (2, 3) and parts[0] == "python3" and parts[1] == "rules_engine.py":
+        if len(parts) == 2 or _DATE_ARG.fullmatch(parts[2]):
+            return
+    if len(parts) >= 4 and parts[0] == "python3" and parts[1] == "make_slides.py":
+        if all(not arg.startswith("-") for arg in parts[2:]):
             return
     raise GuardError(
         "SHELL_DENY",

@@ -138,6 +138,16 @@ DEEPSEEK_TIMEOUT_SECONDS = _int_env("SI_DEEPSEEK_TIMEOUT_SECONDS", 30)
 ZHIPU_SEARCH_ENGINE = os.getenv("ZHIPU_SEARCH_ENGINE", "").strip() or "search_std"
 ZHIPU_SEARCH_TIMEOUT_SECONDS = _int_env("SI_ZHIPU_SEARCH_TIMEOUT_SECONDS", 15)
 
+# Search provider: "zhipu" (default, shares the GLM key) or "bocha".
+# Bocha (Bocha AI web search) is the fallback for China: set
+# SI_SEARCH_PROVIDER=bocha and BOCHA_API_KEY when Zhipu is
+# unreachable from the venue network. Bocha is wired but unproven
+# without a real key: verify it on the Pi on Dec 8.
+SEARCH_PROVIDER = os.getenv("SI_SEARCH_PROVIDER", "").strip().lower() or "zhipu"
+BOCHA_API_KEY = os.getenv("BOCHA_API_KEY", "").strip()
+BOCHA_BASE_URL = os.getenv("BOCHA_BASE_URL", "").strip() or "https://api.bochaai.com/v1"
+BOCHA_SEARCH_TIMEOUT_SECONDS = _int_env("SI_BOCHA_SEARCH_TIMEOUT_SECONDS", 15)
+
 # --- Tool policy --------------------------------------------------------
 # Default deny: a SAFE tool must be on this read-only allow list to run
 # without a green press. A new tool is blocked until it is added here.
