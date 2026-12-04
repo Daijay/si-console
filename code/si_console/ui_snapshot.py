@@ -11,12 +11,12 @@
 from __future__ import annotations
 
 import datetime as dt
-from pathlib import Path
+import re
 
 from si_console import config, state_machine, strings, telemetry
 from si_console.errors import ConsoleError
 from si_console.state_store import StateStore
-from si_console.vault import VaultError, list_tasks, read_note
+from si_console.vault import VaultError, list_tasks
 
 OFFLINE = {
     "console_state": "offline",
@@ -30,6 +30,7 @@ OFFLINE = {
     "resume_required": False,
     "software_freeze": False,
     "approval": None,
+    "sector": None,
     "outcome": None,
     "cost": {"usd": 0.0, "cap": config.DEEPSEEK_DAILY_CAP_USD, "calls": 0},
     "judge": None,
@@ -43,16 +44,6 @@ _ROLE_LED = {
     "risk": "guard",
     "execution": "a2",
 }
-
-
-def _age_seconds(iso: str) -> float:
-    try:
-        then = dt.datetime.fromisoformat(iso)
-        if then.tzinfo is None:
-            then = then.replace(tzinfo=dt.timezone.utc)
-        return (dt.datetime.now(dt.timezone.utc) - then).total_seconds()
-    except (TypeError, ValueError):
-        return 0.0
 
 
 def _agents(state: dict, task) -> dict:
@@ -94,6 +85,27 @@ def _approval(request: dict, task, state: dict) -> dict | None:
     seconds_left = max(0, int(expires - __import__("time").time()))
     risk = "high" if task.type == "order" else "medium"
     verdict = "ui_guard_pass" if task.risk_check == "pass" else "ui_guard_block"
+    if task.id.startswith("sim-"):
+        # The sim proposes a portfolio weight, not a dollar order:
+        # amount is the invested weight (0..1), so "Buy 0.67 of XLK"
+        # would be nonsense on the screen. The action line states the
+        # weight instead, and the why line gets the real 12-month
+        # ranking window the fund rules use.
+        try:
+            invested = float(task.amount)
+        except (TypeError, ValueError):
+            invested = 0.0
+        if task.ticker:
+            action = {"id": "ui_act_sim_buy",
+                      "params": {"ticker": task.ticker, "pct": f"{invested:.0%}"}}
+        else:
+            action = {"id": "ui_act_sim_cash", "params": {}}
+        why = {"id": "ui_why_rank",
+               "params": {"ticker": task.ticker, "months": 12}}
+    else:
+        action = {"id": "ui_act_buy" if task.type == "order" else "ui_act_slides",
+                  "params": {"ticker": task.ticker, "amount": task.amount}}
+        why = {"id": "ui_why_rank", "params": {}}
     checks = [
         ["ui_chk_kill", not (state.get("kill_active") or state.get("resume_required"))],
         ["ui_chk_tool", True],
@@ -104,10 +116,9 @@ def _approval(request: dict, task, state: dict) -> dict | None:
         "task_id": task.id,
         "agent": _ROLE_LED.get(task.agent, "coord"),
         "risk": risk,
-        "action": {"id": "ui_act_buy" if task.type == "order" else "ui_act_slides",
-                   "params": {"ticker": task.ticker, "amount": task.amount}},
+        "action": action,
         "command": str(request.get("command", "")),
-        "why": {"id": "ui_why_rank", "params": {}},
+        "why": why,
         "checks": checks,
         "verdict": verdict,
         "expires_at": expires_iso,
@@ -188,6 +199,47 @@ def _models_fault(rows: list[dict], last_error: str) -> bool:
     return False
 
 
+def _sector(task, state: dict, approval: dict | None, judge: dict | None) -> dict | None:
+    """Sector rotation checkpoint for the monitor, or None.
+
+    Only sim tasks (id sim-<checkpoint>) carry one. The checkpoint
+    date is the task's replay_date, the proposed move is the task
+    proposal text the sim already wrote, confidence is the newest
+    judge score, and the approval state follows the approval request
+    and the task status. No holdings are recomputed here: the sim
+    already decided, and the screen must show that decision, not a
+    second one. A sim task that is not a checkpoint (or a non-sim
+    task) yields None, so the monitor panel stays hidden."""
+    if task is None or not str(task.id).startswith("sim-"):
+        return None
+    checkpoint = task.replay_date or str(state.get("replay", ""))
+    if approval is not None:
+        approval_state = "pending"
+    elif task.status == "done":
+        approval_state = "approved"
+    elif task.status == "blocked":
+        approval_state = "rejected"
+    else:
+        approval_state = None
+    source = ""
+    match = re.search(r"\((\w+) rules\)", task.proposal or "")
+    if match:
+        source = match.group(1)
+    try:
+        invested = float(task.amount)
+    except (TypeError, ValueError):
+        invested = 0.0
+    return {
+        "checkpoint": checkpoint,
+        "source": source,
+        "proposal": task.proposal or "",
+        "ticker": task.ticker or "",
+        "invested": invested,
+        "confidence": judge["score"] if judge else None,
+        "approval": approval_state,
+    }
+
+
 def build(store: StateStore | None = None, request: dict | None = None) -> dict:
     """One snapshot. Any source failure returns the offline snapshot."""
     from si_console import approval
@@ -240,6 +292,9 @@ def build(store: StateStore | None = None, request: dict | None = None) -> dict:
             }.get(task.status, "ui_w_ready")
         rows = _telemetry_rows()
         cost = _cost(rows)
+        judge = _judge(rows)
+        approval_snap = _approval(req, task, state)
+        sector = _sector(task, state, approval_snap, judge)
         faults = {
             # No net probe exists in this build yet. Keep it false
             # rather than invent a fault; the event log is where a
@@ -265,13 +320,14 @@ def build(store: StateStore | None = None, request: dict | None = None) -> dict:
             "kill_active": bool(state.get("kill_active")),
             "resume_required": bool(state.get("resume_required")),
             "software_freeze": bool(state.get("software_freeze")),
-            "approval": _approval(req, task, state),
+            "approval": approval_snap,
+            "sector": sector,
             "outcome": (
                 {"id": f"ui_reason_{task.risk_reason}", "params": {}}
                 if task is not None and task.risk_reason else None
             ),
             "cost": cost,
-            "judge": _judge(rows),
+            "judge": judge,
             "faults": faults,
             "said": str(state.get("last_voice_text", "")),
             "current_task_id": task.id if task else "",

@@ -452,3 +452,28 @@ def test_recorder_stop_survives_a_stubborn_process(tmp_path):
     stopped = recorder.stop()
     assert stopped == path
     assert recorder.recording is False
+
+
+def test_first_model_download_refuses_a_full_disk(monkeypatch):
+    """H15: the first PTT press downloads the model with no disk
+    check. With under 500 MB free in the model cache, transcription
+    reports STTUnavailable and never constructs the model."""
+    import collections
+    import types
+
+    monkeypatch.setattr(config, "STT_PROVIDER", "faster-whisper")
+    usage = collections.namedtuple("usage", "total used free")
+    monkeypatch.setattr(stt.shutil, "disk_usage", lambda path: usage(10**9, 10**9, 100 * 1024 * 1024))
+    constructed = []
+    fake_mod = types.ModuleType("faster_whisper")
+
+    class NeverBuilt:
+        def __init__(self, *args, **kwargs):
+            constructed.append(1)
+
+    fake_mod.WhisperModel = NeverBuilt
+    monkeypatch.setitem(sys.modules, "faster_whisper", fake_mod)
+    stt._MODEL_CACHE.clear()
+    with pytest.raises(stt.STTUnavailable, match="disk"):
+        stt.transcribe_file("/tmp/nope.wav", "en")
+    assert constructed == []

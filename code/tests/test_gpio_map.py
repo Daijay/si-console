@@ -70,17 +70,31 @@ def test_no_pin_is_used_twice():
     assert len(pins) == len(set(pins))
 
 
-def test_uln2003_channel_map():
-    # Six channels used, IN7 tied to GND. Each channel maps one GPIO
-    # pin to one ULN2003 input and output pin.
+def test_mosfet_channel_map():
+    # Six MOSFET channels used, one per LED. Each channel maps one
+    # GPIO pin to one LED name. The trimmed build drives the LEDs
+    # through MOSFETs instead of the ULN2003.
+    assert len(gpio_map.MOSFET_CHANNELS) == 6
+    assert gpio_map.MOSFET_CHANNELS[1] == (5, "COORD")
+    assert gpio_map.MOSFET_CHANNELS[2] == (6, "AGENT 1")
+    assert gpio_map.MOSFET_CHANNELS[3] == (13, "AGENT 2")
+    assert gpio_map.MOSFET_CHANNELS[4] == (19, "GUARD")
+    assert gpio_map.MOSFET_CHANNELS[5] == (20, "green button")
+    assert gpio_map.MOSFET_CHANNELS[6] == (21, "red button")
+
+
+def test_uln2003_map_matches_mosfet_map():
+    # The ULN2003 map is not gone: pcb/check_nets.py validates the
+    # HAT PCB against it, and the HAT is still the ULN2003 board.
+    # The two maps must agree on the GPIO pin and LED name per
+    # channel, or the board and the bench build disagree on wiring.
     assert len(gpio_map.ULN2003_CHANNELS) == 6
-    assert 7 not in gpio_map.ULN2003_CHANNELS
-    assert gpio_map.ULN2003_CHANNELS[1] == (1, 16, 5, "COORD")
-    assert gpio_map.ULN2003_CHANNELS[2] == (2, 15, 6, "AGENT 1")
-    assert gpio_map.ULN2003_CHANNELS[3] == (3, 14, 13, "AGENT 2")
-    assert gpio_map.ULN2003_CHANNELS[4] == (4, 13, 19, "GUARD")
-    assert gpio_map.ULN2003_CHANNELS[5] == (5, 12, 20, "green button")
-    assert gpio_map.ULN2003_CHANNELS[6] == (6, 11, 21, "red button")
+    for channel, (gpio, name) in gpio_map.MOSFET_CHANNELS.items():
+        in_pin, out_pin, uln_gpio, uln_name = gpio_map.ULN2003_CHANNELS[channel]
+        assert uln_gpio == gpio
+        assert uln_name == name
+        assert in_pin == channel
+        assert out_pin == 17 - channel
 
 
 def test_led_resistors():

@@ -61,6 +61,7 @@ from __future__ import annotations
 
 import csv
 import json
+import logging
 import math
 import statistics
 import threading
@@ -73,6 +74,8 @@ from si_console import approval, config, coordinator, models, outbox, telemetry
 from si_console.errors import VaultError
 from si_console.guard import GuardState
 from si_console.state_store import StateStore
+
+log = logging.getLogger(__name__)
 from si_console.vault import (
     TaskNote,
     create_task,
@@ -203,7 +206,8 @@ def _tbill_return(checkpoint: date) -> float | None:
         if discount is None:
             return None
         return tbill_window_return(discount, LOOKBACK_MONTHS)
-    except Exception:
+    except Exception as exc:
+        log.warning("T-bill lookup failed, no absolute filter: %s", exc)
         return None
 
 
@@ -342,8 +346,8 @@ def target_holdings(
                 assert holding["ticker"] in SECTOR_TICKERS
                 assert "reason" in holding
             return result, "sector_rules"
-        except Exception:
-            pass
+        except Exception as exc:
+            log.warning("sector_rules target failed, using fallback: %s", exc)
     return _fallback_target_holdings(history, checkpoint, current, tbill), "fallback"
 
 
@@ -652,8 +656,8 @@ def run(
                     confidence=confidence, judge_entropy_bits=entropy_bits,
                     judge_entropy_norm=entropy_norm, judge_probability_count=11,
                 )
-            except Exception:
-                pass
+            except Exception as exc:
+                log.warning("sim telemetry record failed: %s", exc)
             stand_in = StandInModel(task.id, checkpoint, current)
             if live:
                 result = coordinator.run_task(task.id, GuardState())

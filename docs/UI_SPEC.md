@@ -30,7 +30,7 @@ One static web stack (HTML, CSS, plain JavaScript, no build framework), meant to
 
 | Page | Display | Kiosk URL (proposed) |
 |---|---|---|
-| `mini.html` | 5 inch, 800x480, no touch | `http://127.0.0.1:8001/ui/mini.html` |
+| `mini.html` | 7 inch, 1024x600, no touch | `http://127.0.0.1:8001/ui/mini.html` |
 | `monitor.html` | 15.6 inch, 1920x1080 | `http://127.0.0.1:8001/ui/monitor.html` |
 
 - `theme/tokens.css` imports the existing `../../theme.css` for the ground, surface and ember brand colour, then adds state colours and fonts.
@@ -55,7 +55,9 @@ Idle tile and panel borders (`#3a424e`, 1.9:1) are decoration; the name and stat
 
 ## 3. Screens
 
-### 5 inch status screen
+### 7 inch status screen (1024x600)
+
+The layout is still drawn at the original 800x480 design size and scaled 1.25x to fill the panel height (see `mini.css`); the monitor position in `kiosk-monitor.service` starts at x=1024 for the same reason.
 
 Top bar (mode, round `n/3`, EN/中文), state area, four agent tiles in LED order. Takeovers replace everything: approval, frozen, resume, faults, attract. Green is drawn left of red.
 
@@ -64,6 +66,8 @@ Top bar (mode, round `n/3`, EN/中文), state area, four agent tiles in LED orde
 Header (state word, round, language). Left: conversation with tool calls, plus mic level while talk is held. Centre: handoff graph (You, COORD, AGENT 1 and AGENT 2, GUARD, Your button) and event log. Right: approval card (action, risk tier, requesting agent, why, GUARD verdict and checks) or the latest result, then cost meter and judge score. During approval a full width footer repeats the two button instructions.
 
 ### Distance reading, 5 inch panel at 2 m
+
+The 7 inch panel renders the 800x480 design scaled 1.25x, so glyphs are larger than the 5 inch numbers below; the table is kept as the conservative case.
 
 | Element | Size | Approx. visual angle | Verdict |
 |---|---|---|---|
@@ -205,4 +209,4 @@ A Playwright script loaded every state in both languages (132 screens) and repor
 
 Three refine passes followed the first build: (1) missing state words, monitor height overflow, action line under the frame, toast placement; (2) clipped footer pads, short handoff arrows, wrapped labels, code font, contradictory headings; (3) fake data that contradicted itself, a squeezed right column, larger approval verbs for distance reading.
 
-Not checked: the real 5 inch panel and monitor, a Pi 5, a person at 2 m, camera footage, a screen reader, a native Chinese reader.
+Not checked: the real 7 inch panel and monitor, a Pi 5, a person at 2 m, camera footage, a screen reader, a native Chinese reader.

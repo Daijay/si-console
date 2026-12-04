@@ -565,8 +565,8 @@ def _approval_loop() -> None:
             poll_approval()
             drain_outbox()
             sync_task_state()
-        except Exception:  # noqa: BLE001 - the loop must survive a bad file
-            pass
+        except Exception as exc:  # noqa: BLE001 - the loop must survive a bad file
+            log.warning("approval poll failed: %s", exc)
         time.sleep(approval.POLL_SECONDS)
 
 
@@ -617,10 +617,18 @@ async def lifespan(_app: FastAPI):
     _start_approval_loop()
     # The daily summary job. It used to have no caller at all, so the
     # summary never ran; start_scheduler is idempotent, so a second
-    # lifespan start cannot raise ConflictingIdError.
-    from si_console import scheduler as scheduler_module
+    # lifespan start cannot raise ConflictingIdError. A scheduler
+    # failure must never kill the bridge, so it only logs.
+    _sched_started = False
+    try:
+        from si_console import scheduler as scheduler_module
 
-    scheduler_module.start_scheduler()
+        if not scheduler_module.scheduler.running:
+            scheduler_module.start_scheduler()
+            _sched_started = True
+    except Exception as exc:  # noqa: BLE001 - scheduler is not on the boot path
+        log.warning("scheduler did not start: %s", exc)
+        scheduler_module = None  # type: ignore[assignment]
     # The vault watcher keeps the screens and LEDs following the vault
     # without anyone asking: an external agent or the coordinator writes
     # a note, the watcher copies the live task into state.json within
@@ -634,7 +642,11 @@ async def lifespan(_app: FastAPI):
         gpio_layer = gpio_module.start()
     yield
     watcher.stop()
-    scheduler_module.stop_scheduler()
+    if scheduler_module is not None and _sched_started:
+        try:
+            scheduler_module.stop_scheduler()
+        except Exception as exc:  # noqa: BLE001 - shutdown must not fail
+            log.warning("scheduler did not stop: %s", exc)
     if gpio_layer is not None:
         gpio_layer.stop()
 
@@ -812,8 +824,12 @@ def research_api_task(
     authorization: Optional[str] = Header(None),
 ) -> dict:
     """Write a research note. The bridge sets the file name, never
-    the caller. Max 20000 characters. The note must not contain a
-    shell command, a secret, or a file path outside the vault."""
+    the caller. Max 20000 characters. The note is data, never
+    executed: no content filter is applied to it, because a
+    substring blocklist is trivially bypassed and only
+    false-positives on legitimate research text. The real
+    protections are the token, the rate limit, home mode, the
+    kill switch, the length cap, and the bridge-set file name."""
     _check_token(authorization)
     _check_rate_limit(authorization)
     _check_home_mode()
@@ -826,8 +842,6 @@ def research_api_task(
     if not isinstance(content, str) or not isinstance(title, str) or not isinstance(task_id, str):
         raise HTTPException(status_code=400, detail="RESEARCH_REJECT")
     if len(content) > 20000:
-        raise HTTPException(status_code=400, detail="RESEARCH_REJECT")
-    if any(bad in content for bad in ("rm -rf", "curl ", "wget ", "sudo ")):
         raise HTTPException(status_code=400, detail="RESEARCH_REJECT")
     name = write_research_note(title, content, task_id)
     return {"file": name, "task_id": task_id}
@@ -921,8 +935,8 @@ def ui_worker_api(request: Request) -> dict:
     try:
         for note in vault.list_tasks(agent="execution")[:5]:
             notes.append({"id": note.id, "status": note.status, "summary": note.proposal})
-    except Exception:  # noqa: BLE001 - the screen degrades, the gate does not
-        pass
+    except Exception as exc:  # noqa: BLE001 - the screen degrades, the gate does not
+        log.warning("health task list failed: %s", exc)
     return {"notes": notes, "judge": ui_snapshot._judge(telemetry.rows(limit=50))}
 
 
@@ -937,7 +951,12 @@ def ui_intake_api(payload: dict, request: Request) -> dict:
 
 
 @app.get("/api/ui/health")
-def ui_health_api() -> dict:
+def ui_health_api(request: Request) -> dict:
+    """Health for the kiosk wait loop. Loopback only, like the other
+    /api/ui/* routes: in home mode the bridge binds the LAN address,
+    so an unauthenticated health route must not be reachable from it."""
+    if (request.client.host if request.client else "") not in ("127.0.0.1", "::1", "testclient"):
+        raise HTTPException(status_code=403, detail="LOOPBACK_ONLY")
     return {"status": "ok", "mode": config.MODE}
 
 

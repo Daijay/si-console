@@ -21,6 +21,15 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 # a second checkout. Default: code/.env next to si_console/.
 load_dotenv(os.getenv("SI_ENV_FILE", "").strip() or PROJECT_ROOT / ".env")
 
+# config.yaml is NOT read by this code: .env is the only settings
+# source (config.yaml.example is a leftover). Warn instead of
+# silently ignoring a file the operator filled in by hand.
+if (PROJECT_ROOT / "config.yaml").is_file():
+    print(
+        "config: config.yaml exists but is not read; put settings in .env",
+        file=sys.stderr,
+    )
+
 
 def _int_env(name: str, default: int) -> int:
     """Read an int from the environment. A typo in .env (e.g.
@@ -128,6 +137,16 @@ DEEPSEEK_TIMEOUT_SECONDS = _int_env("SI_DEEPSEEK_TIMEOUT_SECONDS", 30)
 # automatically when GLM_BASE_URL points there.
 ZHIPU_SEARCH_ENGINE = os.getenv("ZHIPU_SEARCH_ENGINE", "").strip() or "search_std"
 ZHIPU_SEARCH_TIMEOUT_SECONDS = _int_env("SI_ZHIPU_SEARCH_TIMEOUT_SECONDS", 15)
+
+# Search provider: "zhipu" (default, shares the GLM key) or "bocha".
+# Bocha (Bocha AI web search) is the fallback for China: set
+# SI_SEARCH_PROVIDER=bocha and BOCHA_API_KEY when Zhipu is
+# unreachable from the venue network. Bocha is wired but unproven
+# without a real key: verify it on the Pi on Dec 8.
+SEARCH_PROVIDER = os.getenv("SI_SEARCH_PROVIDER", "").strip().lower() or "zhipu"
+BOCHA_API_KEY = os.getenv("BOCHA_API_KEY", "").strip()
+BOCHA_BASE_URL = os.getenv("BOCHA_BASE_URL", "").strip() or "https://api.bochaai.com/v1"
+BOCHA_SEARCH_TIMEOUT_SECONDS = _int_env("SI_BOCHA_SEARCH_TIMEOUT_SECONDS", 15)
 
 # --- Tool policy --------------------------------------------------------
 # Default deny: a SAFE tool must be on this read-only allow list to run

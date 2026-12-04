@@ -49,9 +49,10 @@ APIs mocked. Nothing here has been run on the Raspberry Pi yet.
 Supporting files:
 
 - `si_console/`: also has config, errors, task note storage (`vault.py`),
-  search, context compression, tool registry, price-only rules engine, slide
+  context compression, tool registry, price-only rules engine, slide
   maker, web search (`websearch.py`: Zhipu on the GLM key), scheduler, state store, GPIO pin map and a GPIO test
-  script for the Pi.
+  script for the Pi. (The vault search module was deleted in loop 4: its
+  only callers were gone and nothing imported it.)
 - `systemd/`: bridge and coordinator service units.
 - `dashboard/`: `strings.json` (prewritten English and Chinese sentences),
   `theme.css` (colour tokens), and `mockups/` which the bridge serves at `/ui/`.
@@ -64,7 +65,7 @@ Supporting files:
 
 ## Planned for the build phase
 
-- Status screen UI for the 5 inch mini screen.
+- Status screen UI for the 7 inch 1024x600 mini screen.
 - Monitor dashboard.
 
 Speech-to-text is built (see "Push to talk" below), but the model is
@@ -225,7 +226,7 @@ those files.
    (refuses if the smoke check fails). It also starts the kiosk units
    when they are installed, even without `--kiosk` on this run.
 6. Kiosk (screen autostart): `bash ~/si-console/code/deploy/install_pi.sh --kiosk`
-   installs two Chromium kiosk units, `kiosk-mini` (the 5 inch screen, the
+   installs two Chromium kiosk units, `kiosk-mini` (the 7 inch screen, the
    bridge root page) and `kiosk-monitor` (the 15.6 inch monitor,
    `/ui/monitor.html`). They start after the bridge and restart on failure.
    `--kiosk --enable` also starts them (and refuses when no Chromium is

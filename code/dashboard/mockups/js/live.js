@@ -42,6 +42,7 @@
       agents: s.agents || DEFAULTS.agents,
       cost: s.cost || DEFAULTS.cost,
       judge: s.judge || null,
+      sector: s.sector || null,
       said: s.said || "",
     });
 
@@ -63,7 +64,11 @@
         action: (a.action && a.action.id) || "ui_act_buy",
         params: (a.action && a.action.params) || {},
         command: a.command || "",
-        why: a.why || { id: "ui_why_rank", params: {} },
+        // Same unpacking as action: the API sends why as {id, params}
+        // and the renderers take a string id. Passing the object
+        // through would crash UI.t on the monitor approval card.
+        why: (a.why && a.why.id) || "ui_why_rank",
+        whyParams: (a.why && a.why.params) || {},
         checks: a.checks || [],
         verdict: a.verdict || "ui_guard_pass",
         secondsLeft: Number(a.secondsLeft) || 0,
@@ -74,7 +79,14 @@
     }
 
     if (s.outcome && s.outcome.id) out.outcome = s.outcome;
-    if (s.faults && s.faults.cost_cap) out.word = "ui_w_offline";
+    /* Takeovers: the live path used to keep the dashboard layout
+       with a frozen word, so the kill and fault screens in the
+       mockups never appeared on the real console. Kill wins over
+       approval (the approval block above already skips it). */
+    if (s.kill_active) { out.layout = "frozen"; out.word = "ui_w_frozen"; }
+    else if (s.resume_required) { out.layout = "resume"; out.word = "ui_w_still_frozen"; }
+    else if (s.faults && s.faults.vault) { out.layout = "fault"; out.fault = "vault"; out.word = "ui_w_offline"; }
+    else if (s.faults && s.faults.cost_cap) { out.layout = "fault"; out.fault = "cost"; out.word = "ui_w_stopped"; }
 
     /* The monitor transcript shows what the visitor said. Append a
        "you" entry when a new heard text arrives; the said text is
