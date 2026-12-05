@@ -12,6 +12,7 @@ Wants=network-online.target
 Type=simple
 User=@USER@
 WorkingDirectory=@CODE_DIR@
+Environment=GPIOZERO_PIN_FACTORY=lgpio
 ExecStart=@CODE_DIR@/.venv/bin/uvicorn si_console.bridge:app --host 127.0.0.1 --port 8001
 Restart=on-failure
 RestartSec=5

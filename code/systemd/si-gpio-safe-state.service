@@ -1,0 +1,22 @@
+# SI Console GPIO safe-state unit. TEMPLATE: @USER@ and @CODE_DIR@ are
+# filled in by deploy/install_pi.sh, which writes the result to
+# /etc/systemd/system/si-gpio-safe-state.service. Do not copy this
+# file by hand. Runs deploy/gpio_safe_state.py once at boot so the
+# LEDs start in a safe state (all off, except the red button LED
+# solid on when the console was frozen) even if the bridge never
+# starts. The bridge's ExecStopPost in bridge.service covers the
+# stop path only. Best effort: the script always exits 0.
+[Unit]
+Description=SI Console GPIO safe state at boot
+After=multi-user.target
+
+[Service]
+Type=oneshot
+User=@USER@
+WorkingDirectory=@CODE_DIR@
+Environment=GPIOZERO_PIN_FACTORY=lgpio
+ExecStart=@CODE_DIR@/.venv/bin/python3 @CODE_DIR@/deploy/gpio_safe_state.py
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

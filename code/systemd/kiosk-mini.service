@@ -22,6 +22,7 @@ Type=simple
 User=@USER@
 WorkingDirectory=@CODE_DIR@
 Environment=DISPLAY=:0
+Environment=GPIOZERO_PIN_FACTORY=lgpio
 Environment=SI_KIOSK_POSITION=0,0
 Environment=SI_KIOSK_SIZE=1024,600
 EnvironmentFile=-/etc/default/si-kiosk-mini

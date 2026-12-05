@@ -7,6 +7,14 @@
 #       kiosk units for the mini screen and the monitor (needs a desktop;
 #       confirm the window positions on the real Pi)
 #   bash code/deploy/install_pi.sh --kiosk --enable   install and start the kiosk too
+#   bash code/deploy/install_pi.sh --stt             also pip-install
+#       faster-whisper in the venv (default model base, the bench pick;
+#       faster-whisper is NOT in requirements.txt on purpose)
+# Idempotent: safe to run twice. The venv is created only when
+# missing, systemd units are re-rendered to the same files (never
+# duplicated), /etc/default/si-kiosk-* files are created only when
+# missing so hand edits on the Pi are never clobbered, and enabling a
+# service that is already enabled is a no-op.
 # Steps: system packages, venv (with system site packages, so gpiozero
 # can use the Pi 5's python3-lgpio), Python deps, vault folders, .env
 # check (exists, LF line endings, chmod 600), clock check, systemd units
@@ -17,9 +25,11 @@ set -euo pipefail
 
 ENABLE=0
 KIOSK=0
+STT=0
 for arg in "$@"; do
   [[ "$arg" == "--enable" ]] && ENABLE=1
   [[ "$arg" == "--kiosk" ]] && KIOSK=1
+  [[ "$arg" == "--stt" ]] && STT=1
 done
 
 CODE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -56,6 +66,15 @@ if ! "$CODE_DIR/.venv/bin/python" -c "import lgpio" 2>/dev/null; then
   echo "WARN: lgpio not importable in the venv; GPIO will not work until python3-lgpio is installed"
 fi
 
+if [[ $STT == 1 ]]; then
+  say "STT (optional, after the bench pick: faster-whisper, default model base)"
+  # faster-whisper is NOT in requirements.txt on purpose: the bench
+  # test picks the STT model first. This flag installs it afterwards.
+  "$CODE_DIR/.venv/bin/pip" install -q faster-whisper
+  "$CODE_DIR/.venv/bin/python" -c "from faster_whisper import WhisperModel; print('faster-whisper OK')" \
+    || die "faster-whisper installed but not importable in the venv"
+fi
+
 say "Vault folders"
 VAULT="$(grep -E '^SI_VAULT_PATH=' "$CODE_DIR/.env" 2>/dev/null | cut -d= -f2- | tr -d '\r' || true)"
 VAULT="${VAULT:-$CODE_DIR/vault/si-console}"
@@ -82,11 +101,17 @@ say "systemd units for user $RUN_USER, code dir $CODE_DIR"
 # coordinator-b/c are rendered too (arena panes B and C had no unit
 # at all, so only pane A could ever run on the Pi). They are NOT
 # enabled here: start them deliberately, they share one vault.
-for unit in bridge coordinator coordinator-b coordinator-c; do
+# si-gpio-safe-state is rendered too: it runs gpio_safe_state.py once
+# at boot so the LEDs start in a safe state even if the bridge never
+# starts (the bridge's ExecStopPost covers the stop path only).
+for unit in bridge coordinator coordinator-b coordinator-c si-gpio-safe-state; do
   sed -e "s|@USER@|$RUN_USER|g" -e "s|@CODE_DIR@|$CODE_DIR|g" \
     "$CODE_DIR/systemd/$unit.service" | sudo tee "/etc/systemd/system/$unit.service" >/dev/null
 done
 sudo systemctl daemon-reload
+# Boot-time safe state is always enabled: re-running this script
+# re-enables an already enabled unit, which is a no-op.
+sudo systemctl enable si-gpio-safe-state.service >/dev/null
 
 if [[ $KIOSK == 1 ]]; then
   say "Kiosk units (Chromium for the mini screen and the monitor)"
@@ -142,6 +167,7 @@ SMOKE_OK=1
 if [[ $ENABLE == 1 ]]; then
   [[ $SMOKE_OK == 1 ]] || die "minimal smoke check failed; fix it before enabling the services"
   say "Enabling services"
+  sudo systemctl enable --now si-gpio-safe-state.service
   sudo systemctl enable --now bridge.service coordinator.service
   systemctl --no-pager --lines=0 status bridge.service coordinator.service || true
   # Start the kiosk too when its units are installed, even when this
