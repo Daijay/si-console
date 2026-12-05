@@ -2,6 +2,16 @@
 
 Dated log of decisions and revisions. Newest first.
 
+## 2026-12-05, fit-to-screen window and redesigned app styles
+- The native window now sizes itself to the actual screen instead of forcing 1920x1080. The three log columns and three live previews all fit without clipping.
+- Rebuilt the three calculator concepts: soft/minimal glass card, phosphor terminal with scanlines and glow, and high-contrast kiosk. Type, spacing, contrast and button sizes were compacted to fit the preview.
+- Live previews now show the complete app including the last button row and usage line.
+
+## 2026-12-05, live build previews in the bottom half
+- The bottom half of the native window now shows three live visual previews, one per orchestrator. Each is a screenshot of the actual generated app, refreshed whenever the orchestrator changes the theme or files.
+- The engine compiles the app on every theme change during a run, not only at the end, so the preview updates while the agents work.
+- The top half remains the three orchestrator detail columns. The previews are rendered inside the native window; no browser tab is used for the control UI.
+
 ## 2026-12-05, demo window fixed to three live orchestrator columns
 - The native window now has three columns side by side, one for Pane A, B and C. Each column streams only that orchestrator's real work: model calls, GUARD checks, tool writes, file sizes and final status. No tabs, no hidden pane and no browser control panel.
 - Removed the browser demo server entirely. `tools/demo_window.py` is the only control UI.

@@ -12,6 +12,8 @@ import sys
 import tkinter as tk
 from pathlib import Path
 
+from PIL import Image, ImageDraw, ImageTk
+
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
@@ -111,11 +113,82 @@ class Column:
         )
 
 
+class PreviewPanel:
+    """Bottom-half live visual: the actual generated app, refreshed as
+    the orchestrator writes it. No browser tab; screenshots are rendered
+    into the native window."""
+
+    def __init__(self, parent: tk.Frame, pane: str):
+        self.pane = pane
+        self.spec = d.PANES[pane]
+        self.app = d.DEMO / "apps" / self.spec["app"]
+        self.shot = d.DEMO / "previews" / f"pane-{pane.lower()}.png"
+        self.shot.parent.mkdir(parents=True, exist_ok=True)
+        self.signature = ""
+        self.photo = None
+
+        frame = tk.Frame(parent, bg=PANEL)
+        tk.Label(frame, text=f"LIVE BUILD · PANE {pane}", fg=DIM, bg=PANEL,
+                 font=("Consolas", 10, "bold")).pack(anchor="w", padx=8, pady=4)
+        self.label = tk.Label(frame, bg=BG, fg=DIM, font=("Consolas", 10),
+                              text="BUILDING…")
+        self.label.pack(fill="both", expand=True, padx=6, pady=6)
+        self.frame = frame
+
+    def _placeholder(self, text: str) -> None:
+        image = Image.new("RGB", (640, 380), (14, 16, 19))
+        draw = ImageDraw.Draw(image)
+        draw.text((20, 20), text, fill=(188, 196, 207))
+        self.photo = ImageTk.PhotoImage(image)
+        self.label.configure(image=self.photo, text="")
+
+    def update(self) -> None:
+        index = self.app / "index.html"
+        if not index.is_file():
+            if self.signature != "none":
+                self.signature = "none"
+                self._placeholder("WAITING FOR BUILD…")
+            return
+        files = [index, self.app / "styles.css", self.app / "app.js",
+                 self.app / "usage.js"]
+        signature = "|".join(
+            f"{p.name}:{int(p.stat().st_mtime * 1000)}"
+            for p in files if p.is_file()
+        )
+        if signature == self.signature:
+            return
+        self.signature = signature
+        try:
+            self.shot.parent.mkdir(parents=True, exist_ok=True)
+            if CHROME.is_file():
+                subprocess.run(
+                    [str(CHROME), "--headless=new", "--disable-gpu",
+                     "--no-sandbox", "--hide-scrollbars",
+                     "--window-size=640,380",
+                     f"--screenshot={self.shot}", index.as_uri()],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    timeout=12,
+                )
+            if not self.shot.is_file():
+                self._placeholder("SCREENSHOT UNAVAILABLE")
+                return
+            image = Image.open(self.shot).convert("RGB")
+            image.thumbnail((480, 300))
+            self.photo = ImageTk.PhotoImage(image)
+            self.label.configure(image=self.photo, text="")
+        except Exception:
+            self._placeholder("PREVIEW ERROR")
+
+
 class DemoWindow:
     def __init__(self, root: tk.Tk):
         self.root = root
         self.root.title("SI Console — Orchestrator Demo")
-        self.root.geometry("1920x1080")
+        screen_w = self.root.winfo_screenwidth()
+        screen_h = self.root.winfo_screenheight()
+        width = min(1500, max(1100, screen_w - 24))
+        height = min(900, max(720, screen_h - 100))
+        self.root.geometry(f"{width}x{height}+8+8")
         self.root.configure(bg=BG)
         self.default_prompt = demo_engine.DEFAULT_PROMPT
 
@@ -131,12 +204,19 @@ class DemoWindow:
         body = tk.Frame(root, bg=BG)
         body.pack(fill="both", expand=True)
         self.columns = {}
+        self.previews = {}
         for col, pane in enumerate(d.PANES):
             column = Column(body, pane)
             column.frame.grid(row=0, column=col, sticky="nsew", padx=4, pady=6)
             body.columnconfigure(col, weight=1, uniform="pane")
             self.columns[pane] = column
+
+            preview = PreviewPanel(body, pane)
+            preview.frame.grid(row=1, column=col, sticky="nsew", padx=4, pady=6)
+            self.previews[pane] = preview
         body.rowconfigure(0, weight=1)
+        body.rowconfigure(1, weight=1)
+        self.root.after(1500, self._refresh_previews)
 
         bottom = tk.Frame(root, bg=PANEL, height=64)
         bottom.pack(fill="x", side="bottom")
@@ -164,6 +244,13 @@ class DemoWindow:
         for column in self.columns.values():
             column.text.delete("1.0", "end")
             column.last_seq = 0
+        for preview in self.previews.values():
+            preview.signature = ""
+
+    def _refresh_previews(self) -> None:
+        for pane in d.PANES:
+            self.previews[pane].update()
+        self.root.after(1500, self._refresh_previews)
 
     def poll(self) -> None:
         snap = demo_engine.snapshot()

@@ -182,6 +182,27 @@ SYSTEM = (
 )
 
 
+def _watch_theme(app: Path, spec: dict, stop: threading.Event) -> None:
+    """Compile the app whenever the orchestrator changes the theme, so
+    the preview shows the build as it happens, not only at the end."""
+    last = None
+    while not stop.is_set():
+        theme_file = app / "theme.json"
+        if theme_file.is_file():
+            stamp = theme_file.stat().st_mtime
+            if stamp != last:
+                last = stamp
+                try:
+                    theme = json.loads(theme_file.read_text(encoding="utf-8"))
+                    demo_ui.compile_app(spec["app"], theme, app)
+                    d._write_usage_bundle(spec["app"], {
+                        "calls": 0, "cost_usd": 0, "tokens": 0, "models": [],
+                    })
+                except Exception:
+                    pass
+        stop.wait(0.3)
+
+
 def _run_pane(pane: str, spec: dict, prompt: str, cap: float) -> dict | None:
     """One pane, end to end. A failure here never stops the other two."""
     from si_console import demo_events
@@ -207,6 +228,11 @@ def _run_pane(pane: str, spec: dict, prompt: str, cap: float) -> dict | None:
         "r = coordinator.run_task(sys.argv[1], GuardState(), config.COORDINATOR_PANE)\n"
         "print('RESULT', r.done, r.reason_code, r.rounds_used)\n"
     )
+    stop_watch = threading.Event()
+    watcher = threading.Thread(
+        target=_watch_theme, args=(app, spec, stop_watch), daemon=True
+    )
+    watcher.start()
     proc = subprocess.Popen(
         [d.PY, "-c", snippet, task_id], cwd=str(d.CODE), env=env,
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
@@ -223,6 +249,8 @@ def _run_pane(pane: str, spec: dict, prompt: str, cap: float) -> dict | None:
         else:
             log(pane, "out", line[:300])
     proc.wait(timeout=300)
+    stop_watch.set()
+    watcher.join(timeout=2)
 
     theme_file = app / "theme.json"
     usage = d._usage(root, pane, task_id)
