@@ -245,7 +245,13 @@ def parse_dead_leds(raw: str) -> frozenset[str]:
     return frozenset(dead)
 
 
-DEAD_LEDS: frozenset[str] = parse_dead_leds(os.getenv("SI_DEAD_LED", ""))
+DEAD_LEDS: frozenset[str] = parse_dead_leds(
+    ",".join(
+        part
+        for part in (os.getenv("SI_DEAD_LED", ""), os.getenv("SI_DEAD_LEDS", ""))
+        if part.strip()
+    )
+)
 
 
 def degraded_summary() -> list[str]:

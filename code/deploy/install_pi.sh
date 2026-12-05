@@ -109,6 +109,14 @@ for unit in bridge coordinator coordinator-b coordinator-c si-gpio-safe-state; d
     "$CODE_DIR/systemd/$unit.service" | sudo tee "/etc/systemd/system/$unit.service" >/dev/null
 done
 sudo systemctl daemon-reload
+# Every rendered unit must carry the lgpio pin factory, or gpiozero
+# falls back to a backend that does not work on Pi 5. Fail here,
+# not at first boot: GPIOZERO_PIN_FACTORY=lgpio is set in each
+# systemd template under code/systemd/.
+for unit in bridge coordinator coordinator-b coordinator-c si-gpio-safe-state; do
+  grep -q "Environment=GPIOZERO_PIN_FACTORY=lgpio" "/etc/systemd/system/$unit.service" \
+    || die "rendered $unit.service is missing GPIOZERO_PIN_FACTORY=lgpio; check code/systemd/$unit.service"
+done
 # Boot-time safe state is always enabled: re-running this script
 # re-enables an already enabled unit, which is a no-op.
 sudo systemctl enable si-gpio-safe-state.service >/dev/null

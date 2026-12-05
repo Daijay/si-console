@@ -7,12 +7,13 @@
 # Flags: --help, --skip-gpio, --skip-stt, --skip-services, --skip-demo.
 # Env: SI_NO_MIC=1 skips the mic steps, SI_SINGLE_SCREEN=1 starts
 # only kiosk-mini, SI_OFFLINE_DEMO=1 runs the demo replay offline.
-# Each step prints PASS, FAIL or SKIP. A FAIL prints a plain-English
-# fix. The script exits non-zero when any step FAILs. SKIP is allowed
-# when hardware is absent: a missing Pi, screen or mic is never
-# reported as a PASS. Nothing here is verified on real Pi hardware
-# yet: every hardware-dependent step is marked UNVERIFIED until it
-# passes on the bench Pi. Run install_pi.sh first, then this script.
+# Each step prints a result: pass, fail or skip. A failed step prints
+# a plain-English fix. The script exits non-zero when any step fails.
+# Skip is allowed when hardware is absent: a missing Pi, screen or
+# mic is never reported as a pass. Nothing here is verified on real
+# Pi hardware yet: every hardware-dependent step is marked UNVERIFIED
+# until it passes on the bench Pi. Run install_pi.sh first, then this
+# script.
 set -uo pipefail
 
 SKIP_GPIO=0
@@ -65,6 +66,7 @@ step_pass() { printf 'PASS %s: %s\n' "$1" "$2"; }
 step_fail() {
   printf 'FAIL %s: %s\n  Fix: %s\n' "$1" "$2" "$3"
   FAIL_COUNT=$((FAIL_COUNT + 1))
+  # Every FAIL line above is printed with its Fix: on the next line.
 }
 step_skip() { printf 'SKIP %s: %s\n' "$1" "$2"; }
 has_gpio_hw() { compgen -G '/dev/gpiochip*' >/dev/null; }
@@ -387,7 +389,7 @@ say_demo
 
 echo
 if [[ $FAIL_COUNT -gt 0 ]]; then
-  echo "Bring-up: $FAIL_COUNT step(s) FAILED. Fix the FAILs above, then re-run."
+  echo "Bring-up: $FAIL_COUNT step(s) FAILED. Fix: see the fixes printed above, then re-run."
   exit 1
 fi
 echo "Bring-up: all steps PASS or SKIP. Nothing failed."
