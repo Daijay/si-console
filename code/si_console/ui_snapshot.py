@@ -35,6 +35,7 @@ OFFLINE = {
     "cost": {"usd": 0.0, "cap": config.DEEPSEEK_DAILY_CAP_USD, "calls": 0},
     "judge": None,
     "faults": {"net": False, "mic": False, "models": False, "vault": True, "cost_cap": False},
+    "degraded": [],
     "said": "",
 }
 
@@ -329,6 +330,7 @@ def build(store: StateStore | None = None, request: dict | None = None) -> dict:
             "cost": cost,
             "judge": judge,
             "faults": faults,
+            "degraded": list(state.get("degraded") or []),
             "said": str(state.get("last_voice_text", "")),
             "current_task_id": task.id if task else "",
             "current_status": task.status if task else "",

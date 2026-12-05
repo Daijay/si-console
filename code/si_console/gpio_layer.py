@@ -204,6 +204,20 @@ class GPIOLayer:
     def start(self) -> None:
         self._build_leds()
         self._bind_buttons()
+        # Record degraded modes in state.json so the screens can show
+        # them (bridge.py is not edited for this). Existing entries
+        # are kept; new ones are appended once.
+        try:
+            summary = config.degraded_summary()
+            if summary:
+                existing = self.store.read().get("degraded") or []
+                merged = list(existing)
+                for item in summary:
+                    if item not in merged:
+                        merged.append(item)
+                self.store.update(degraded=merged)
+        except Exception as exc:  # noqa: BLE001 - degraded record must not stop start
+            log.warning("GPIO degraded record failed: %s", exc)
         self._start_thread("gpio-kill", self._kill_loop)
         self._start_thread("gpio-leds", self._render_loop)
 
@@ -229,6 +243,9 @@ class GPIOLayer:
 
     def _build_leds(self) -> None:
         for name, pin in {**STATUS_LEDS, **BUTTON_LEDS}.items():
+            if name in config.DEAD_LEDS:
+                log.warning("LED dead, skipping: %s (pin %s)", name, pin)
+                continue
             self._leds[name] = self.gpio.make_led(pin)
 
     def _bind_buttons(self) -> None:
@@ -246,7 +263,11 @@ class GPIOLayer:
         self._buttons["green"].when_pressed = self._on_green
         self._buttons["red"].when_pressed = self._on_red
         self.gpio.watch_kill(self._buttons["kill"])
-        if config.PTT_ENABLED:
+        if config.NO_MIC:
+            # Mic missing: do not bind PTT and do not start the
+            # recorder path. Typed commands are the only intake.
+            log.warning("PTT disabled: SI_NO_MIC=1")
+        elif config.PTT_ENABLED:
             self._buttons["ptt"] = make(PTT_BUTTON, DEBOUNCE_SECONDS)
             self._buttons["ptt"].when_pressed = self._on_ptt
             self._buttons["ptt"].when_released = self._on_ptt_release
