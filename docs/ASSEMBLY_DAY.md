@@ -458,3 +458,26 @@ a bringup script; use the command below.
   scheduler job firing on the Pi.
 - Thermal behaviour under Chromium plus transcription load, and SD
   card behaviour on hard power cuts; keep a spare imaged card.
+
+## 8. Part failure log
+
+- What it is: every failed part check is appended as one JSON line
+  (timestamp, part id, reason, fix) to the part failure log, by
+  `si_console.parts.log_part_failure`. Read it after a bring-up run
+  to see what failed and what the fix was, without re-running the
+  checks.
+- Default path: `<vault>/log/part_failures.log`, where `<vault>` is
+  `SI_VAULT_PATH` (default `code/vault/si-console`, so the log is
+  `code/vault/si-console/log/part_failures.log` on the Pi). Override
+  it with `SI_PART_FAILURES_LOG` in `code/.env`; never hardcode a
+  laptop path.
+- What to do: after `bash code/deploy/bringup.sh`, read the log
+  with `tail -n 20 <vault>/log/part_failures.log`, or run
+  `python -m si_console.parts --table` for the same failures with
+  their fixes. The Parts panel (`/ui/parts.html`, linked from the
+  debug view) shows the same table as tiles: green is pass, red is
+  fail, grey/amber is skipped. A skipped part was not testable here,
+  never a pass.
+- If this fails, do this: if the log file does not exist, no part
+  check has failed yet. If it exists but is empty, same. Do not
+  delete it mid-bring-up: it is the record of what already failed.

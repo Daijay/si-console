@@ -71,6 +71,14 @@ VAULT_PATH = Path(_vault) if _vault else PROJECT_ROOT / "vault" / "si-console"
 # Folders inside the vault that never hold real notes.
 VAULT_IGNORE_DIRS = {".obsidian", ".trash", ".git", "node_modules", ".venv"}
 
+# Part failure log: one JSON line per failed part check, written by
+# si_console.parts.log_part_failure. Default is under the vault log
+# dir; override with SI_PART_FAILURES_LOG. Never a laptop path.
+PART_FAILURES_LOG = Path(
+    os.getenv("SI_PART_FAILURES_LOG", "").strip()
+    or VAULT_PATH / "log" / "part_failures.log"
+)
+
 # State file for the screens. Outside the vault. The dashboard reads it.
 # The vault wins if state.json and the vault ever disagree.
 # "or" and not a getenv default: an empty SI_STATE_PATH= line in .env

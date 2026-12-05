@@ -41,7 +41,7 @@ from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from si_console import approval, config, intake, outbox, telemetry, ui_snapshot
+from si_console import approval, config, intake, outbox, parts_api, telemetry, ui_snapshot
 from si_console.errors import ConsoleError, VaultError
 from si_console.state_store import ClaimStore, StateStore
 from si_console.vault import (
@@ -666,6 +666,13 @@ def health() -> dict:
         "kill_active": kill_active,
         "updated": state.get("updated", ""),
     }
+
+
+@app.get("/health/parts")
+def parts_health() -> dict:
+    """Parts self-test table. No auth, like /api/health. Parts that
+    cannot be tested here come back SKIPPED, never a fake PASS."""
+    return {"parts": parts_api.parts_table()}
 
 
 @app.get("/api/tasks")

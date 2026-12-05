@@ -37,6 +37,8 @@ Assembly-day bring-up for SI Console. Steps, in order:
               health endpoints checked
   g. demo     one full demo pass (replay 2020), GREEN button confirms
               the approval path
+  h. parts    parts self-test table (part ID, status, reason, fix),
+              failures first, each with its fix on the same line
 Env: SI_NO_MIC=1 skips mic steps, SI_SINGLE_SCREEN=1 starts only
 kiosk-mini, SI_OFFLINE_DEMO=1 runs the demo replay offline.
 EOF
@@ -379,6 +381,18 @@ say_demo() {
   fi
 }
 
+# --- h. parts ------------------------------------------------------------
+say_parts() {
+  PARTS_OUT="$(cd "$CODE_DIR" && "$PY" -m si_console.parts --table 2>&1 || true)"
+  echo "$PARTS_OUT"
+  if echo "$PARTS_OUT" | grep -q " FAIL "; then
+    step_fail "parts" "one or more parts failed the self-test (see the table above)" \
+      "fix each failed part with the Fix: shown on its table row, then re-run"
+  else
+    step_pass "parts" "parts table printed, no failures (SKIPPED parts were not testable here)"
+  fi
+}
+
 say_power
 say_display
 say_audio
@@ -386,6 +400,7 @@ say_gpio
 say_stt
 say_services
 say_demo
+say_parts
 
 echo
 if [[ $FAIL_COUNT -gt 0 ]]; then
