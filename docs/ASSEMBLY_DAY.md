@@ -292,14 +292,14 @@ Do this block after the blocks-demo checks pass, and only then.
 
 ## 5. GPIO smoke
 
-Note: there is no `code/deploy/bringup.sh` on this branch. The
-GPIO smoke tool is `code/si_console/gpio_test.py`, run as
-`.venv/bin/python -m si_console.gpio_test`. Do not go looking for
-a bringup script; use the command below.
-
 - What to do: with the bridge stopped, run
-  `.venv/bin/python -m si_console.gpio_test` from `code/`. It runs
-  LEDs, then buttons, then a 10 second kill poll, in order.
+  `bash code/deploy/bringup.sh` from `code/` (step d, GPIO). It
+  lights each of the 6 LEDs one by one and asks you to confirm
+  each, then waits for green, red, PTT, language and kill presses
+  and confirms each pin reads right. Fallback if bringup.sh is
+  unavailable: `.venv/bin/python -m si_console.gpio_test` from
+  `code/`. It runs LEDs, then buttons, then a 10 second kill poll,
+  in order.
   `.venv/bin/python -m si_console.gpio_test presses` runs the
   100-press test (120 s timeout).
 - Expected output, LED test: `LED test. Each LED should light for
@@ -407,7 +407,10 @@ a bringup script; use the command below.
   `http://127.0.0.1:8001/` (mini root page) and
   `http://127.0.0.1:8001/ui/monitor.html` (monitor page) return 200.
 - Expected output: both health endpoints return
-  `{"status": "ok", ...}`. Mini shows ready with no fault banner.
+  `{"status": "ok", ...}`. Also check the parts table at
+  `http://127.0.0.1:8001/health/parts`: one row per part, PASS,
+  FAIL or SKIPPED, with a reason and a fix per failure. Mini shows
+  ready with no fault banner.
   Monitor shows cost $0.00 of the $5.00 daily cap and no pending
   approval.
 - If this fails, do this: if health returns anything else, restart
@@ -417,6 +420,12 @@ a bringup script; use the command below.
 
 ### 7.3 Full replay demo pass
 
+- Offline safety net: if the venue wifi is dead or there is no
+  model key, run the demo with `SI_OFFLINE_DEMO=1` (or
+  `python -m si_console.replay 2020 --offline`): the replay runs
+  the full demo from committed price data with no network and no
+  model calls. The console still starts and the screens still
+  show the demo; the state records offline_demo True.
 - What to do: run the demo in docs/DEMO_DEC9.md end to end on the
   real console, no laptop: typed intake `buy XLK` (Ctrl+K on the
   mini), then a physical green-button press to approve the tool

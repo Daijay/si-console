@@ -330,7 +330,15 @@ def build(store: StateStore | None = None, request: dict | None = None) -> dict:
             "cost": cost,
             "judge": judge,
             "faults": faults,
-            "degraded": list(state.get("degraded") or []),
+            # Degraded modes come from config as well as state: the
+            # GPIO layer writes them to state at start, but with GPIO
+            # off the layer never starts, and the screens must still
+            # say what is missing. Merge both, deduped, config first.
+            "degraded": list(
+                dict.fromkeys(
+                    [*config.degraded_summary(), *(state.get("degraded") or [])]
+                )
+            ),
             "said": str(state.get("last_voice_text", "")),
             "current_task_id": task.id if task else "",
             "current_status": task.status if task else "",
