@@ -17,3 +17,5 @@ Breadboard,MB-102 830 point,1,Amazon.ca,Prototype before soldering.
 Jumper wires,ELEGOO Dupont M-F M-M F-F,1,Amazon.ca,Wiring. Also replaces screw terminals on the breadboard.
 Perfboard,ELEGOO double sided prototype kit,1,Amazon.ca,Optional final board. Replaces the custom PCB.
 API credits,DeepSeek Zhipu and Qwen,1,buy online,About 50 USD for the event.
+Gate pull-down resistors,10k ohm 1/4W resistors,6,Amazon.ca,"One per MOSFET gate, gate to GND. The resistor kit may already cover them; check the kit before ordering."
+Gate series resistors,220 ohm 1/4W resistors,6,Amazon.ca,"One per MOSFET gate, GPIO pin to gate. The resistor kit may already cover them; check the kit before ordering."
