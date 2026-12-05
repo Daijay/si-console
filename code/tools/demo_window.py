@@ -1,0 +1,194 @@
+# Native demo window: three columns, one per orchestrator.
+# Each column streams that orchestrator's live work: model calls,
+# GUARD checks, tool writes, file sizes and final status. No browser
+# control panel, no tabs, no hidden panes.
+"""Three-column native window for the three live orchestrators."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+import tkinter as tk
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+
+import demo_engine  # noqa: E402
+import demo_orchestrators as d  # noqa: E402
+
+CHROME = Path(r"C:\Program Files\Google\Chrome\Application\chrome.exe")
+BG = "#0e1013"
+PANEL = "#141822"
+INK = "#f4f6f8"
+DIM = "#bcc4cf"
+GREEN = "#3ddc84"
+RED = "#c4151c"
+BLUE = "#5aa9ff"
+AMBER = "#ffd23f"
+PURPLE = "#b9a2ff"
+
+STRINGS_PATH = d.CODE / "dashboard" / "strings.json"
+try:
+    STRINGS = json.loads(STRINGS_PATH.read_text(encoding="utf-8"))
+except Exception:
+    STRINGS = {"en": {}, "zh": {}}
+
+KIND_COLOUR = {
+    "model": BLUE, "guard": GREEN, "tool": AMBER, "file": DIM,
+    "done": GREEN, "error": RED, "warn": RED, "result": GREEN,
+    "system": PURPLE, "prompt": PURPLE, "task": BLUE, "run": DIM,
+    "out": DIM, "agent": BLUE,
+}
+
+
+class Column:
+    """One orchestrator's live detail pane."""
+
+    def __init__(self, parent: tk.Frame, pane: str):
+        self.pane = pane
+        self.last_seq = 0
+        self.frame = tk.Frame(parent, bg=BG)
+        self.header = tk.Label(
+            self.frame, text=f"PANE {pane} — IDLE", fg=BLUE, bg=PANEL,
+            font=("Consolas", 14, "bold"), anchor="w", padx=10, pady=8,
+        )
+        self.header.pack(fill="x")
+        self.detail = tk.Label(
+            self.frame, text="waiting for demo…", fg=DIM, bg=BG,
+            font=("Consolas", 9), anchor="w", justify="left", padx=10,
+        )
+        self.detail.pack(fill="x")
+        self.text = tk.Text(
+            self.frame, bg=BG, fg=INK, insertbackground=GREEN,
+            font=("Consolas", 10), wrap="word", borderwidth=0,
+        )
+        self.text.pack(fill="both", expand=True, padx=6, pady=6)
+        for kind, colour in KIND_COLOUR.items():
+            self.text.tag_config(kind, foreground=colour)
+        tk.Button(
+            self.frame, text=f"Open app {pane}", font=("Consolas", 9),
+            command=self.open_app,
+        ).pack(anchor="w", padx=10, pady=6)
+
+    def open_app(self) -> None:
+        spec = d.PANES.get(self.pane)
+        if not spec:
+            return
+        app = d.DEMO / "apps" / spec["app"] / "index.html"
+        if not app.is_file():
+            return
+        if CHROME.is_file():
+            subprocess.Popen(
+                [str(CHROME), f"--app={app.as_uri()}", "--window-size=520,760"]
+            )
+        else:
+            subprocess.Popen(["start", "", str(app)], shell=True)
+
+    def add(self, entry: dict) -> None:
+        seq = int(entry.get("seq") or 0)
+        if seq <= self.last_seq:
+            return
+        self.last_seq = seq
+        kind = entry.get("kind", "out")
+        stamp = entry.get("t", "--:--:--")
+        text = entry.get("text", "")
+        self.text.insert("end", f"{stamp}  {kind:<7} {text}\n", kind)
+        self.text.see("end")
+
+    def render(self, snap: dict) -> None:
+        data = (snap.get("consoles") or {}).get(self.pane, {}) or {}
+        app = (snap.get("apps") or {}).get(f"pane-{self.pane.lower()}", {}) or {}
+        usage = app.get("usage") or {}
+        theme = (app.get("theme") or {}).get("name", "waiting")
+        state = data.get("machine_state") or app.get("machine_state") or "IDLE"
+        self.header.configure(text=f"PANE {self.pane} — {state}")
+        self.detail.configure(
+            text=f"{theme} · {usage.get('calls', 0)} calls · "
+                 f"${float(usage.get('cost_usd') or 0):.4f} · "
+                 f"{len(usage.get('models') or [])} models"
+        )
+
+
+class DemoWindow:
+    def __init__(self, root: tk.Tk):
+        self.root = root
+        self.root.title("SI Console — Orchestrator Demo")
+        self.root.geometry("1920x1080")
+        self.root.configure(bg=BG)
+        self.default_prompt = demo_engine.DEFAULT_PROMPT
+
+        top = tk.Frame(root, bg=PANEL, height=36)
+        top.pack(fill="x", side="top")
+        self.status = tk.Label(top, text="● idle", fg=DIM, bg=PANEL,
+                               font=("Consolas", 11, "bold"))
+        self.status.pack(side="left", padx=12)
+        self.cost = tk.Label(top, text="0 calls · $0.0000", fg=GREEN, bg=PANEL,
+                             font=("Consolas", 11))
+        self.cost.pack(side="right", padx=12)
+
+        body = tk.Frame(root, bg=BG)
+        body.pack(fill="both", expand=True)
+        self.columns = {}
+        for col, pane in enumerate(d.PANES):
+            column = Column(body, pane)
+            column.frame.grid(row=0, column=col, sticky="nsew", padx=4, pady=6)
+            body.columnconfigure(col, weight=1, uniform="pane")
+            self.columns[pane] = column
+        body.rowconfigure(0, weight=1)
+
+        bottom = tk.Frame(root, bg=PANEL, height=64)
+        bottom.pack(fill="x", side="bottom")
+        self.prompt = tk.Entry(bottom, bg=BG, fg=INK, insertbackground=GREEN,
+                               font=("Consolas", 12))
+        self.prompt.pack(fill="x", expand=True, side="left", padx=10, pady=12)
+        self.prompt.insert(0, self.default_prompt)
+        self.prompt.bind("<Return>", lambda _: self.new_demo())
+        self.prompt.focus_set()
+        tk.Button(bottom, text="New Demo ▶", bg="#2f7d5b", fg="white",
+                  font=("Consolas", 12, "bold"), command=self.new_demo).pack(
+                      side="right", padx=10, pady=12)
+
+        self.root.after(250, self.poll)
+
+    def new_demo(self) -> None:
+        prompt = self.prompt.get().strip() or self.default_prompt
+        started, status = demo_engine.start(prompt)
+        if not started:
+            for column in self.columns.values():
+                column.text.insert(
+                    "end", f"--:--:--  warn    {status}\n", "warn"
+                )
+            return
+        for column in self.columns.values():
+            column.text.delete("1.0", "end")
+            column.last_seq = 0
+
+    def poll(self) -> None:
+        snap = demo_engine.snapshot()
+        for pane, column in self.columns.items():
+            column.render(snap)
+            for entry in snap["logs"]:
+                if entry.get("pane") == pane or entry.get("pane") == "SYS":
+                    column.add(entry)
+        state = snap["status"] or ("building" if snap["running"] else "idle")
+        self.status.configure(
+            text=f"● {state} · started {snap['started'] or '--:--:--'}"
+        )
+        calls = sum(int(v.get("calls") or 0) for v in snap["results"].values())
+        cost = sum(float(v.get("cost_usd") or 0) for v in snap["results"].values())
+        self.cost.configure(text=f"{calls} calls · ${cost:.4f}")
+        self.root.after(250, self.poll)
+
+
+def main() -> None:
+    root = tk.Tk()
+    app = DemoWindow(root)
+    if "--autostart" in sys.argv:
+        root.after(500, app.new_demo)
+    root.mainloop()
+
+
+if __name__ == "__main__":
+    main()

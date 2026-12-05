@@ -92,7 +92,12 @@ def _seed_task(pane: str, root: Path, extra: str = "") -> str:
     try:
         vault.create_task(note)
     except Exception:
-        pass  # a rerun reuses the existing task
+        # A rerun reuses the task id. Rewrite its body so the new demo
+        # prompt is actually used, otherwise every "New Demo" silently
+        # repeats the first prompt.
+        existing = vault.read_note(task_id)
+        existing.body = note.body
+        vault.write_note(existing)
     return task_id
 
 

@@ -32,7 +32,7 @@ def append(pane: str, agent: str, status: str, label: str, detail: str = "") -> 
     events = _read(target)
     events.append({
         "agent": agent, "status": status, "label": label, "detail": detail,
-        "delay": 0.0,
+        "at": __import__("time").strftime("%Y-%m-%dT%H:%M:%SZ"), "delay": 0.0,
     })
     _write(target, events[-40:])
 

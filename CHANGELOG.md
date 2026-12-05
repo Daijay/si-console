@@ -2,6 +2,13 @@
 
 Dated log of decisions and revisions. Newest first.
 
+## 2026-12-05, demo window fixed to three live orchestrator columns
+- The native window now has three columns side by side, one for Pane A, B and C. Each column streams only that orchestrator's real work: model calls, GUARD checks, tool writes, file sizes and final status. No tabs, no hidden pane and no browser control panel.
+- Removed the browser demo server entirely. `tools/demo_window.py` is the only control UI.
+- Fixed an event feedback loop: terminal lines were being written back into the pane event files, which re-read themselves forever and hung the run on Pane A. Events now come only from the coordinator and tool.
+- A per-pane failure no longer stops the other two; results are written even for a partial run. The demo prompt is now applied to every rerun.
+- The documented three-part monitor layout (transcript / handoff + event log / approval + cost + judge) is available per pane from the snapshot used by the window.
+
 ## 2026-12-03, remaining architecture gaps closed
 - `state_machine.py` owns IDLE / RUNNING / AWAITING_APPROVAL / KILLED with legal transitions; kill wins and only RESET leaves KILLED. `ui_snapshot` emits `machine_state`.
 - Default deny is on: `config.READ_ONLY_TOOLS` is the only set of tools allowed to run without a green press. A new SAFE tool is blocked until deliberately added.

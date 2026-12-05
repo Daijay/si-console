@@ -22,8 +22,10 @@ STATE = {
     "running": False,
     "prompt": "",
     "started": "",
+    "status": "",
     "logs": [],
     "version": 0,
+    "seq": 0,
 }
 _LOCK = threading.Lock()
 
@@ -31,33 +33,32 @@ DEFAULT_PROMPT = "Three different calculator styles, each with a clear visual fo
 
 
 def log(pane: str, kind: str, text: str) -> None:
-    """One terminal line. Also appends to the pane's event stream so the
-    agent chain and the terminal stay in sync."""
-    line = {"t": time.strftime("%H:%M:%S"), "pane": pane, "kind": kind, "text": text}
+    """One terminal line. Never writes back to the pane event files:
+    the real coordinator and tool write those, and mirroring terminal
+    lines into them creates an infinite feedback loop."""
     with _LOCK:
+        STATE["seq"] += 1
+        line = {"seq": STATE["seq"], "t": time.strftime("%H:%M:%S"),
+                "pane": pane, "kind": kind, "text": text}
         STATE["logs"].append(line)
         STATE["logs"] = STATE["logs"][-400:]
         STATE["version"] += 1
-    try:
-        from si_console import demo_events
-        demo_events.append(pane, kind.upper()[:5], "info", text[:120])
-    except Exception:
-        pass
 
 
-def start(prompt: str = "") -> bool:
+def start(prompt: str = "") -> tuple[bool, str]:
     """Start a new demo run in a background thread. One at a time."""
     with _LOCK:
         if STATE["running"]:
-            return False
+            return False, "A demo is already running"
         STATE["running"] = True
         STATE["prompt"] = prompt or DEFAULT_PROMPT
         STATE["started"] = time.strftime("%H:%M:%S")
+        STATE["status"] = "started"
         STATE["logs"] = []
         STATE["version"] += 1
     threading.Thread(target=_run, args=(STATE["prompt"],), daemon=True).start()
     threading.Thread(target=_stream_events, daemon=True).start()
-    return True
+    return True, "started"
 
 
 def _stream_events() -> None:
@@ -83,6 +84,50 @@ def _stream_events() -> None:
         time.sleep(0.2)
 
 
+def _docs_snapshot(apps: dict, results: dict, pane: str) -> dict:
+    """Build the documented UI snapshot from the demo run.
+
+    UI_SPEC.md defines one read-only snapshot: console_state, round,
+    agents, approval, outcome, cost, judge, faults and the machine
+    state. The console tab renders this, not the calculator internals.
+    """
+    from si_console import config, ui_snapshot
+    from si_console.state_store import StateStore
+
+    vault = d.DEMO / pane.lower() / "vault_path"
+    if not vault.is_dir():
+        return {}
+    config.VAULT_PATH = vault
+    config.STATE_PATH = d.DEMO / f"console-{pane.lower()}.json"
+    config.APPROVAL_PATH = d.DEMO / f"console-approval-{pane.lower()}.json"
+    config.OUTBOX_PATH = d.DEMO / f"console-outbox-{pane.lower()}.json"
+
+    events = apps.get(f"pane-{pane.lower()}", {}).get("events", [])
+    last = events[-1] if events else {}
+    agent = {"COORD": "coordinator", "GUARD": "risk", "EXEC": "execution",
+             "APP": "execution"}.get(last.get("agent", ""), "coordinator")
+    state = {
+        "current_task_id": f"demo-{pane.lower()}-calculator",
+        "current_agent": agent,
+        "current_status": "done" if last.get("status") == "done" else "working",
+        "approval_pending": last.get("status") == "waiting",
+        "kill_active": last.get("status") == "blocked",
+        "resume_required": False,
+        "mode": "booth",
+        "lang": config.LANG,
+        "last_message_id": "status_ready",
+    }
+    StateStore(config.STATE_PATH).update(**state)
+    snap = ui_snapshot.build()
+    usage = results.get(pane, {})
+    snap["cost"] = {"usd": round(float(usage.get("cost_usd") or 0), 6),
+                    "cap": config.DEEPSEEK_DAILY_CAP_USD,
+                    "calls": int(usage.get("calls") or 0)}
+    snap["pane"] = pane
+    snap["events"] = events
+    return snap
+
+
 def snapshot(since: int = 0) -> dict:
     with _LOCK:
         logs = STATE["logs"][since:]
@@ -92,12 +137,27 @@ def snapshot(since: int = 0) -> dict:
     apps = {}
     for pane, spec in d.PANES.items():
         root = d.DEMO / "apps" / spec["app"]
+        events = []
+        try:
+            events = json.loads((root / "events.json").read_text(encoding="utf-8"))
+        except Exception:
+            pass
+        last = events[-1] if events else {}
         apps[spec["app"]] = {
             "ready": (root / "index.html").is_file(),
             "theme": json.loads((root / "theme.json").read_text(encoding="utf-8"))
             if (root / "theme.json").is_file() else {},
             "usage": json.loads((root / "usage.json").read_text(encoding="utf-8"))
             if (root / "usage.json").is_file() else {},
+            "last": last.get("label", ""),
+            "events": events,
+            # Explicit machine state, as UI_SPEC.md requires.
+            "machine_state": (
+                "AWAITING_APPROVAL" if last.get("status") == "waiting"
+                else "KILLED" if last.get("status") == "blocked"
+                else "IDLE" if last.get("status") == "done" and not running
+                else "RUNNING" if running else "IDLE"
+            ),
         }
     results = {}
     if (d.DEMO / "results.json").is_file():
@@ -107,9 +167,78 @@ def snapshot(since: int = 0) -> dict:
             results = {}
     return {
         "running": running, "prompt": prompt, "started": STATE["started"],
-        "version": version, "logs": logs, "total": len(STATE["logs"]),
-        "apps": apps, "results": results,
+        "status": STATE["status"], "version": version, "logs": logs,
+        "total": len(STATE["logs"]), "apps": apps, "results": results,
+        "consoles": {p: _docs_snapshot(apps, results, p) for p in d.PANES},
     }
+
+
+SYSTEM = (
+    "You are a demo app builder. The ONLY tool you may call is "
+    "write_demo_app. Call it in your FIRST reply with app_id and a "
+    "small theme object containing name, background, color, accent, "
+    "font, radius and scale. Do not read the vault, do not list "
+    "tasks, do not route work, and do not answer in prose."
+)
+
+
+def _run_pane(pane: str, spec: dict, prompt: str, cap: float) -> dict | None:
+    """One pane, end to end. A failure here never stops the other two."""
+    from si_console import demo_events
+
+    root = d.DEMO / pane.lower()
+    app = d.DEMO / "apps" / spec["app"]
+    for name in ("theme.json", "usage.json"):
+        (app / name).unlink(missing_ok=True)
+    for name in ("vault_path", "state_path", "outbox_path", "approval_path",
+                 "record_path", "telemetry_path", "claims_path"):
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+    env = d._base_env(pane, root)
+    os.environ.update({k: v for k, v in env.items() if k.startswith("SI_")})
+    task_id = d._seed_task(pane, root, extra=prompt)
+    demo_events.append(pane, "COORD", "waiting", "Task queued", task_id)
+    log(pane, "task", f"queued {task_id} · {spec['style']}")
+
+    snippet = (
+        "import sys\n"
+        "from si_console import config, coordinator\n"
+        "from si_console.guard import GuardState\n"
+        "coordinator.SYSTEM_PROMPT = " + repr(SYSTEM) + "\n"
+        "r = coordinator.run_task(sys.argv[1], GuardState(), config.COORDINATOR_PANE)\n"
+        "print('RESULT', r.done, r.reason_code, r.rounds_used)\n"
+    )
+    proc = subprocess.Popen(
+        [d.PY, "-c", snippet, task_id], cwd=str(d.CODE), env=env,
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+    )
+    assert proc.stdout is not None
+    for raw in proc.stdout:
+        line = raw.strip()
+        if not line:
+            continue
+        if line.startswith("tier t0"):
+            log(pane, "warn", line)
+        elif line.startswith("RESULT"):
+            log(pane, "result", line)
+        else:
+            log(pane, "out", line[:300])
+    proc.wait(timeout=300)
+
+    theme_file = app / "theme.json"
+    usage = d._usage(root, pane, task_id)
+    if theme_file.is_file():
+        theme = json.loads(theme_file.read_text(encoding="utf-8"))
+        demo_ui.compile_app(spec["app"], theme, app)
+        d._write_usage_bundle(spec["app"], usage | {"theme": theme.get("name")})
+        log(pane, "write", f"compiled {spec['app']} · {theme.get('name')}")
+        for name in ("index.html", "styles.css", "app.js"):
+            log(pane, "file", f"{name} · {(app / name).stat().st_size} bytes")
+        demo_events.append(pane, "APP", "done", "UI ready", f"pane {pane}")
+        log(pane, "done", f"pane {pane} ready")
+        return usage
+    log(pane, "error", "no theme written by orchestrator")
+    demo_events.append(pane, "APP", "blocked", "No theme", "orchestrator did not call the tool")
+    return None
 
 
 def _run(prompt: str) -> None:
@@ -149,73 +278,22 @@ def _run(prompt: str) -> None:
             if d._cost_so_far() >= cap:
                 log("SYS", "error", f"cap reached before pane {pane}; stopping")
                 break
-            root = d.DEMO / pane.lower()
-            for name in ("vault_path", "state_path", "outbox_path", "approval_path",
-                         "record_path", "telemetry_path", "claims_path"):
-                (root / name).parent.mkdir(parents=True, exist_ok=True)
-            env = d._base_env(pane, root)
-            os.environ.update({k: v for k, v in env.items() if k.startswith("SI_")})
-            task_id = d._seed_task(pane, root, extra=prompt)
-            demo_events.append(pane, "COORD", "waiting", "Task queued", task_id)
-            log(pane, "task", f"queued {task_id} · {spec['style']}")
-
-            system = (
-                "You are a demo app builder. The ONLY tool you may call is "
-                "write_demo_app. Call it in your FIRST reply with app_id and a "
-                "small theme object containing name, background, color, accent, "
-                "font, radius and scale. Do not read the vault, do not list "
-                "tasks, do not route work, and do not answer in prose."
-            )
-            snippet = (
-                "import sys\n"
-                "from si_console import config, coordinator\n"
-                "from si_console.guard import GuardState\n"
-                "coordinator.SYSTEM_PROMPT = " + repr(system) + "\n"
-                "r = coordinator.run_task(sys.argv[1], GuardState(), config.COORDINATOR_PANE)\n"
-                "print('RESULT', r.done, r.reason_code, r.rounds_used)\n"
-            )
-            log(pane, "run", "coordinator started")
-            proc = subprocess.Popen(
-                [d.PY, "-c", snippet, task_id], cwd=str(d.CODE), env=env,
-                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-            )
-            assert proc.stdout is not None
-            for raw in proc.stdout:
-                line = raw.strip()
-                if not line:
-                    continue
-                if line.startswith("tier t0"):
-                    log(pane, "warn", line)
-                elif line.startswith("RESULT"):
-                    log(pane, "result", line)
-                else:
-                    log(pane, "out", line[:300])
-            proc.wait(timeout=300)
-
-            theme_file = d.DEMO / "apps" / spec["app"] / "theme.json"
-            if theme_file.is_file():
-                theme = json.loads(theme_file.read_text(encoding="utf-8"))
-                demo_ui.compile_app(spec["app"], theme, d.DEMO / "apps" / spec["app"])
-                d._write_usage_bundle(
-                    spec["app"],
-                    d._usage(root, pane, task_id) | {"theme": theme.get("name")},
-                )
-                log(pane, "write", f"compiled {spec['app']} · {theme.get('name')}")
-                for name in ("index.html", "styles.css", "app.js"):
-                    size = (d.DEMO / "apps" / spec["app"] / name).stat().st_size
-                    log(pane, "file", f"{name} · {size} bytes")
-            else:
-                log(pane, "error", "no theme written by orchestrator")
-            demo_events.append(pane, "APP", "done", "UI ready", f"pane {pane}")
-            log(pane, "done", f"pane {pane} ready")
-            results[pane] = d._usage(root, pane, task_id)
-
+            try:
+                result = _run_pane(pane, spec, prompt, cap)
+                if result:
+                    results[pane] = result
+            except Exception as exc:
+                log(pane, "error", f"pane failed: {type(exc).__name__}: {exc}")
         (d.DEMO / "results.json").write_text(
             json.dumps(results, indent=2, ensure_ascii=False), encoding="utf-8"
         )
         total = d._cost_so_far()
-        log("SYS", "system", f"run complete · ${total:.4f} / ${cap:.2f}")
+        with _LOCK:
+            STATE["status"] = "complete" if len(results) == len(d.PANES) else "partial"
+        log("SYS", "system", f"run {STATE['status']} · ${total:.4f} / ${cap:.2f}")
     except Exception as exc:
+        with _LOCK:
+            STATE["status"] = "failed"
         log("SYS", "error", f"demo failed: {type(exc).__name__}: {exc}")
     finally:
         with _LOCK:
