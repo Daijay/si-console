@@ -67,8 +67,9 @@ def _base_env(pane: str, root: Path) -> dict:
     return env
 
 
-def _seed_task(pane: str, root: Path) -> str:
-    """Create one queued task in the pane's isolated vault."""
+def _seed_task(pane: str, root: Path, extra: str = "") -> str:
+    """Create one queued task in the pane's isolated vault.
+    `extra` is the operator's prompt from the demo UI."""
     from si_console import config, vault
 
     config.VAULT_PATH = root / "vault_path"
@@ -82,7 +83,7 @@ def _seed_task(pane: str, root: Path) -> str:
         type="research",
         mode="booth",
         body=vault.new_task_body(
-            summary=PANES[pane]["prompt"],
+            summary=PANES[pane]["prompt"] + (f" Operator: {extra}" if extra else ""),
             numbers=f"Style: {PANES[pane]['style']}.",
             next_step="Call write_demo_app with all three files.",
             deps=[],
