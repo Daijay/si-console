@@ -34,6 +34,78 @@ Dated log of decisions and revisions. Newest first.
 - A per-pane failure no longer stops the other two; results are written even for a partial run. The demo prompt is now applied to every rerun.
 - The documented three-part monitor layout (transcript / handoff + event log / approval + cost + judge) is available per pane from the snapshot used by the window.
 
+## 2026-12-03, sector rotation sim: dispatch and fills labelled
+- Worker-tier dispatch is not exercised by the sim, stated plainly
+  in `sim.py` and `code/README.md`: `dispatch_worker` routes
+  through the live router and model tiers, which the offline
+  deterministic sim does not run. It stays covered by the existing
+  tests in `tests/test_loop3.py` only.
+- The fill deviation is now in the proposal itself, not just the
+  docs: every sim task note says the fill is at the next trading
+  day close while the fund fills at the next open
+  (`tests/test_sim.py` proves the wording is there).
+- `code/README.md` now reports the real sim numbers, good and bad:
+  2022 strategy -6.1% vs SPY -16.5% vs equal weight -9.8%; 2023
+  strategy +11.1% vs SPY +24.4% vs equal weight +14.6%. No claim
+  of an edge: the overnight research found no rule worth building
+  yet, and this sim runs the agreed ruleset end to end.
+- No changes to `coordinator.py`, `bridge.py`, `guard.py` or
+  `router.py`.
+
+## 2026-12-03, sector rotation sim: one ranking, fund vol target
+- The signal step and the proposal now use one ranking: the stand-in
+  calls `run_python` with the new `sector_rules` script (added to the
+  fixed menu in `tools.py`), which runs the same
+  `sector_rules.target_holdings` as the proposal, with the same
+  checkpoint and current holdings. The 60-day `rules_engine` ranking
+  is no longer part of the sim; it stays for the replay scenarios.
+  `tests/test_tool_runtime.py` (+2) proves the two paths agree.
+- The fallback vol target is now the fund's: 12 percent annualised,
+  max of 21-day and 126-day trailing vol, 0.0 with no estimate (fail
+  safe to cash). The 10 percent / 60-day version is gone.
+  `tests/test_sim.py` (+3) covers the stand-in call and the vol scale.
+- No changes to `coordinator.py`, `bridge.py`, `guard.py` or
+  `router.py`. The `tools.py` menu change is one enum entry.
+
+## 2026-12-03, sector rotation sim wired to the real rules
+- `si_console/sector_rules.py` now exposes `target_holdings()`, the
+  seam `sim.py` was designed for: it calls `decide()`, applies the
+  risk layer (`apply_vol_target`, 12 percent vol target), and
+  reshapes the result. The sim runs the real rules module now; the
+  fallback in `sim.py` is a labelled last resort only, and a test
+  proves the integrated run uses `sector_rules` at every checkpoint.
+  The T-bill hurdle in both paths comes from the bundled DTB3 series
+  (the 0 percent fallback hurdle is gone). `tests/test_sector_rules.py`
+  (+5 seam tests) and `tests/test_sim.py` (seam test rewritten for the
+  installed module, +1 integration test).
+- Checkpoints are weekly: the console task governs cadence, and the
+  fund's month-end decision is the one deliberate difference, stated
+  in `sector_rules.py`, `sim.py` and `code/README.md`. No changes to
+  `coordinator.py`, `bridge.py`, `guard.py` or `router.py`.
+
+## 2026-12-03, sector rotation simulation (paper only)
+- New `si_console/sim.py`: weekly paper simulation of the sector
+  rotation strategy through the real coordinator, fixed menu, GUARD
+  and approval gate, with a deterministic stand-in model and no live
+  model or network by default. Each checkpoint proposes a sector move
+  and waits for a real green press; red rejects, kill freezes, and a
+  timeout never runs the tool. The paper ledger goes to
+  `sim_ledger.jsonl`, and the coordinator's JSONL recorder keeps the
+  tool calls for replay. Paper simulation only, not trading advice
+  and not live trading. `tests/test_sim.py` (11).
+- The strategy target comes from the `sector_rules.target_holdings`
+  seam when that module exists, and falls back to the fund.yaml
+  rules in `sim.py` (12-month return, skip 0, enter top 3, exit
+  below rank 5, equal weight, 10 percent portfolio vol target). The
+  fallback uses a 0 percent T-bill hurdle and next-close fills,
+  because no T-bill series and no open prices are bundled; the
+  proposal says so. No data before 1999 is ever used; the loader
+  refuses it.
+- No changes to `coordinator.py`, `bridge.py`, `guard.py` or
+  `router.py`. No new approve/reject/kill routes. The screens show
+  the checkpoint, proposed move, stand-in confidence and entropy,
+  and approval state through the existing UI snapshot fields.
+
 ## 2026-12-03, remaining architecture gaps closed
 - `state_machine.py` owns IDLE / RUNNING / AWAITING_APPROVAL / KILLED with legal transitions; kill wins and only RESET leaves KILLED. `ui_snapshot` emits `machine_state`.
 - Default deny is on: `config.READ_ONLY_TOOLS` is the only set of tools allowed to run without a green press. A new SAFE tool is blocked until deliberately added.

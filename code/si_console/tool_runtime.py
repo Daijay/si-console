@@ -25,6 +25,8 @@ from si_console.errors import ToolError, VaultError
 from si_console.guard import check_shell_command
 from si_console.replay import scenario_date
 from si_console.rules_engine import rank_sectors
+from si_console.sector_rules import SECTOR_TICKERS as FUND_TICKERS
+from si_console.sector_rules import load_history, target_holdings
 from si_console.strings import resolve
 from si_console import strings as strings_module
 from si_console import vault
@@ -146,6 +148,28 @@ def run_python(args: dict) -> dict:
         except ValueError:
             raise ToolError("BAD_SCHEMA", " rules_engine date must be YYYY-MM-DD.") from None
         return {"status": "ran", "script": script, "result": rank_sectors(day)}
+    if script == "sector_rules":
+        # The sector rotation signal: the same target_holdings the
+        # sim runner uses for its proposal, so the signal step and
+        # the proposal rank on the same 12-month rule. Args: date
+        # (YYYY-MM-DD, required) and current (list of held tickers,
+        # optional, for hysteresis). No data after the date is used.
+        raw_date = str(params.get("date", ""))
+        try:
+            day = date.fromisoformat(raw_date)
+        except ValueError:
+            raise ToolError("BAD_SCHEMA", " sector_rules date must be YYYY-MM-DD.") from None
+        current = params.get("current", [])
+        if not isinstance(current, list) or not all(
+            isinstance(t, str) and t in FUND_TICKERS for t in current
+        ):
+            raise ToolError("BAD_SCHEMA", " sector_rules current must be a list of sector tickers.")
+        history = load_history(config.DATA_DIR)
+        return {
+            "status": "ran",
+            "script": script,
+            "result": target_holdings(history, day, set(current)),
+        }
     if script == "make_slides":
         return {"status": "ran", "script": script, "result": make_slides_call(params)}
     if script == "backtest":
