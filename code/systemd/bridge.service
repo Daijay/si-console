@@ -12,13 +12,15 @@ Wants=network-online.target
 Type=simple
 User=@USER@
 WorkingDirectory=@CODE_DIR@
+Environment=GPIOZERO_PIN_FACTORY=lgpio
 ExecStart=@CODE_DIR@/.venv/bin/uvicorn si_console.bridge:app --host 127.0.0.1 --port 8001
 Restart=on-failure
 RestartSec=5
-# After stop, set all GPIO outputs low, so the LEDs go to a safe
-# state. Post, because the pins are busy while the bridge still runs.
+# After stop, set the LEDs to a safe state (deploy/gpio_safe_state.py):
+# all off, except the red button LED solid on when the console was
+# frozen. Post, because the pins are busy while the bridge still runs.
 # The pins come from gpio_map.py, the single source of truth.
-ExecStopPost=-@CODE_DIR@/.venv/bin/python3 -c "from gpiozero import LED; from si_console import gpio_map as g; [LED(p).off() for p in list(g.STATUS_LEDS.values()) + list(g.BUTTON_LEDS.values())]"
+ExecStopPost=-@CODE_DIR@/.venv/bin/python3 @CODE_DIR@/deploy/gpio_safe_state.py
 
 [Install]
 WantedBy=multi-user.target

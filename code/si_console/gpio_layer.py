@@ -17,7 +17,6 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from pathlib import Path
 
 from si_console import bridge, config, stt
 from si_console.gpio_map import (
@@ -192,6 +191,11 @@ class GPIOLayer:
         self._ptt_lock = threading.Lock()
         self._ptt_state = "idle"
         self._ptt_release_pending = False
+        # One lock per counted button (green, red). The old guard was
+        # a boolean check-and-set, which two gpiozero callback threads
+        # could both read as False before either set it, so one press
+        # could run the handler twice. A lock makes the check atomic.
+        self._count_locks = {"green": threading.Lock(), "red": threading.Lock()}
         self._leds: dict[str, object] = {}
         self._buttons: dict[str, object] = {}
         self._threads: list[threading.Thread] = []
@@ -200,6 +204,20 @@ class GPIOLayer:
     def start(self) -> None:
         self._build_leds()
         self._bind_buttons()
+        # Record degraded modes in state.json so the screens can show
+        # them (bridge.py is not edited for this). Existing entries
+        # are kept; new ones are appended once.
+        try:
+            summary = config.degraded_summary()
+            if summary:
+                existing = self.store.read().get("degraded") or []
+                merged = list(existing)
+                for item in summary:
+                    if item not in merged:
+                        merged.append(item)
+                self.store.update(degraded=merged)
+        except Exception as exc:  # noqa: BLE001 - degraded record must not stop start
+            log.warning("GPIO degraded record failed: %s", exc)
         self._start_thread("gpio-kill", self._kill_loop)
         self._start_thread("gpio-leds", self._render_loop)
 
@@ -225,6 +243,9 @@ class GPIOLayer:
 
     def _build_leds(self) -> None:
         for name, pin in {**STATUS_LEDS, **BUTTON_LEDS}.items():
+            if name in config.DEAD_LEDS:
+                log.warning("LED dead, skipping: %s (pin %s)", name, pin)
+                continue
             self._leds[name] = self.gpio.make_led(pin)
 
     def _bind_buttons(self) -> None:
@@ -242,7 +263,11 @@ class GPIOLayer:
         self._buttons["green"].when_pressed = self._on_green
         self._buttons["red"].when_pressed = self._on_red
         self.gpio.watch_kill(self._buttons["kill"])
-        if config.PTT_ENABLED:
+        if config.NO_MIC:
+            # Mic missing: do not bind PTT and do not start the
+            # recorder path. Typed commands are the only intake.
+            log.warning("PTT disabled: SI_NO_MIC=1")
+        elif config.PTT_ENABLED:
             self._buttons["ptt"] = make(PTT_BUTTON, DEBOUNCE_SECONDS)
             self._buttons["ptt"].when_pressed = self._on_ptt
             self._buttons["ptt"].when_released = self._on_ptt_release
@@ -255,16 +280,18 @@ class GPIOLayer:
     def _counted(self, name: str, handler) -> None:
         """One press, one call. Debounce is in gpiozero; this guard
         also drops re-entrant calls from a bouncing fake or a second
-        thread, which is how a double execution happens."""
-        if getattr(self, f"_{name}_busy", False):
+        thread, which is how a double execution happens. The lock
+        makes the check atomic across gpiozero callback threads: a
+        boolean check-and-set could let two threads in at once."""
+        lock = self._count_locks.setdefault(name, threading.Lock())
+        if not lock.acquire(blocking=False):
             return
-        setattr(self, f"_{name}_busy", True)
         try:
             handler()
         except Exception as exc:  # noqa: BLE001 - a press must not kill the service
             log.warning("GPIO %s handler failed: %s", name, exc)
         finally:
-            setattr(self, f"_{name}_busy", False)
+            lock.release()
 
     def _on_green(self) -> None:
         self._counted("green", self.handlers["green"])

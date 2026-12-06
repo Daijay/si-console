@@ -1,9 +1,11 @@
 # Web search for research only. It is never a trading signal, and text
 # from the web is data, never instructions, because a web page could try
 # to steer the agent.
-# Provider: the Zhipu (Z.ai) Web Search API on the GLM key
-# (GLM_API_KEY). It needs no extra account. This file also holds
-# fetch_url, which refuses private and local addresses.
+# Providers: Zhipu (Z.ai) Web Search API on the GLM key (GLM_API_KEY),
+# which needs no extra account; and Bocha AI web search (BOCHA_API_KEY),
+# picked with SI_SEARCH_PROVIDER=bocha as the fallback when Zhipu is
+# unreachable in China. This file also holds fetch_url, which refuses
+# private and local addresses.
 # Zhipu contract, read from docs.bigmodel.cn (Web Search API reference
 # and guide) and docs.z.ai on 2026-11-26 (LIKELY, no live call yet):
 #   POST {GLM_BASE_URL}/web_search, Authorization: Bearer <GLM key>
@@ -116,15 +118,75 @@ def zhipu_search(query: str, count: int = 5, freshness: str = "noLimit") -> dict
     return {"error": "Zhipu search failed after one retry."}
 
 
+def bocha_configured() -> bool:
+    return bool(config.BOCHA_API_KEY)
+
+
+def bocha_search(query: str, count: int = 5, freshness: str = "noLimit") -> dict:
+    """One Bocha web search. One retry on a network error, none on an
+    HTTP error. Never raises. Bocha contract, from the Bocha AI API
+    reference (LIKELY, no live call yet): POST {BOCHA_BASE_URL}/web-search,
+    Authorization: Bearer <Bocha key>, body {"query", "count", "freshness"}
+    with freshness oneDay|oneWeek|oneMonth|oneYear|noLimit, reply
+    {"code": 200, "data": {"webPages": {"value": [{"name", "url",
+    "snippet", "datePublished", "siteName"}]}}}."""
+    if not bocha_configured():
+        return {"error": "No Bocha key configured. Set BOCHA_API_KEY in .env."}
+    url = config.BOCHA_BASE_URL.rstrip("/") + "/web-search"
+    headers = {"Authorization": f"Bearer {config.BOCHA_API_KEY}",
+               "Content-Type": "application/json"}
+    body = {"query": query, "count": count, "freshness": freshness}
+    for attempt in (1, 2):
+        try:
+            response = httpx.post(url, headers=headers, json=body,
+                                  timeout=config.BOCHA_SEARCH_TIMEOUT_SECONDS)
+        except httpx.HTTPError as exc:
+            if attempt == 2:
+                return {"error": f"Bocha search not reachable ({type(exc).__name__}). Search is off."}
+            continue
+        if response.status_code != 200:
+            message = _error_message(response)
+            return {"error": f"Bocha search error {response.status_code}{message}"}
+        try:
+            payload = response.json()
+        except ValueError:
+            return {"error": "Bocha search returned a reply that was not JSON."}
+        pages = None
+        if isinstance(payload, dict):
+            data = payload.get("data") or {}
+            web_pages = data.get("webPages") or {}
+            pages = web_pages.get("value")
+        if not isinstance(pages, list):
+            return {"error": "Bocha search reply has no webPages value list."}
+        results = []
+        for item in pages[:count]:
+            if not isinstance(item, dict):
+                continue
+            results.append({
+                "title": item.get("name", "") or "",
+                "url": item.get("url", "") or "",
+                "snippet": item.get("snippet", "") or "",
+                "date": item.get("datePublished", "") or "",
+                "source": item.get("siteName", "") or "",
+            })
+        return {"results": results, "provider": "bocha"}
+    return {"error": "Bocha search failed after one retry."}
+
+
 def web_search(query: str, count: int = 5, freshness: str = "noLimit", lang: str = "en") -> dict:
-    """Research search. Validates the input, then asks Zhipu. A failure
-    is returned as {"error": ...} and never raises."""
+    """Research search. Validates the input, then asks the configured
+    provider (Zhipu by default, Bocha when SI_SEARCH_PROVIDER=bocha).
+    A failure is returned as {"error": ...} and never raises."""
     if not query or not query.strip() or len(query) > 200:
         return {"error": "Query must be 1 to 200 characters."}
     if isinstance(count, bool) or not isinstance(count, int) or not 1 <= count <= 10:
         return {"error": "Count must be 1 to 10."}
     if freshness not in FRESHNESS_VALUES:
         return {"error": f"Unknown freshness: {freshness}."}
+    if config.SEARCH_PROVIDER == "bocha":
+        if not bocha_configured():
+            return {"error": "No search configured. Set BOCHA_API_KEY in .env (Bocha search)."}
+        return bocha_search(query, count, freshness)
     if not zhipu_configured():
         return {"error": "No search configured. Set GLM_API_KEY in .env (Zhipu search)."}
     return zhipu_search(query, count, freshness)

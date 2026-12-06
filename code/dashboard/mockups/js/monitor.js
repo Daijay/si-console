@@ -74,6 +74,26 @@
     <p class="verdict">${h(v.verdict)}</p>
     <ul class="checks">${v.checks.map(([key, ok]) => `<li class="${ok ? "" : "fail"}">${UI.icon(ok ? "check" : "cross")}${h(key)}</li>`).join("")}</ul>`;
 
+  /* Sector rotation checkpoint: date, proposed move, confidence and
+     approval state. Shown under the approval card while waiting and
+     as the decision panel afterwards, so the checkpoint stays
+     visible after green or red. The proposal is plain text from the
+     snapshot, escaped; the approval state is a fixed id, never
+     free text, so an unknown state falls back to "no decision yet"
+     instead of painting a raw value. */
+  function sectorPanel(s) {
+    const c = s.sector;
+    if (!c) return "";
+    const state = ["pending", "approved", "rejected"].includes(c.approval) ? c.approval : "none";
+    const conf = typeof c.confidence === "number"
+      ? h("ui_sector_confidence", { pct: Math.round(c.confidence * 100) + "%" })
+      : "";
+    return `<p class="sector-line">${h("ui_sector_checkpoint", { date: c.checkpoint || "" })}${c.source ? ` · ${h("ui_sector_source", { source: c.source })}` : ""}</p>
+      <p class="sector-state">${h("ui_sector_approval_" + state)}</p>
+      ${c.proposal ? `<p class="sector-move">${h("ui_sector_move")}: ${esc(c.proposal)}</p>` : ""}
+      ${conf ? `<p class="sector-line">${conf}</p>` : ""}`;
+  }
+
   function card(s) {
     if (s.layout === "approval") {
       const a = s.approval;
@@ -84,9 +104,15 @@
           ${a.command ? `<p class="command-line"><code>${UI.esc(a.command)}</code></p>` : ""}
           <p class="riskwhy"><span>${h("ui_risk_" + a.risk + "_why")}</span><span>${h("ui_ap_seconds", { s: a.secondsLeft })}</span></p>
         </div>
-        <h3>${h("ui_p_why")}</h3><p class="why">${h(a.why, a.params)}</p>
+        <h3>${h("ui_p_why")}</h3><p class="why">${h(a.why, a.whyParams || a.params)}</p>
         ${verdict(a)}
+        ${s.sector ? `<h3>${h("ui_sector_title")}</h3>${sectorPanel(s)}` : ""}
       </section>`;
+    }
+    if (s.sector) {
+      let body = sectorPanel(s);
+      if (s.verdictCard) body += verdict(s.verdictCard);
+      return `<section class="panel card"><h2>${h("ui_sector_title")}</h2>${body}</section>`;
     }
     const busy = s.sub && s.round;
     let body = busy ? `<p class="result">${h(s.sub, s.subParams)}</p>` : `<p class="empty">${h("ui_empty_card")}</p>`;

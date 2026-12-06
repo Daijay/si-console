@@ -7,6 +7,14 @@
 #       kiosk units for the mini screen and the monitor (needs a desktop;
 #       confirm the window positions on the real Pi)
 #   bash code/deploy/install_pi.sh --kiosk --enable   install and start the kiosk too
+#   bash code/deploy/install_pi.sh --stt             also pip-install
+#       faster-whisper in the venv (default model base, the bench pick;
+#       faster-whisper is NOT in requirements.txt on purpose)
+# Idempotent: safe to run twice. The venv is created only when
+# missing, systemd units are re-rendered to the same files (never
+# duplicated), /etc/default/si-kiosk-* files are created only when
+# missing so hand edits on the Pi are never clobbered, and enabling a
+# service that is already enabled is a no-op.
 # Steps: system packages, venv (with system site packages, so gpiozero
 # can use the Pi 5's python3-lgpio), Python deps, vault folders, .env
 # check (exists, LF line endings, chmod 600), clock check, systemd units
@@ -17,9 +25,11 @@ set -euo pipefail
 
 ENABLE=0
 KIOSK=0
+STT=0
 for arg in "$@"; do
   [[ "$arg" == "--enable" ]] && ENABLE=1
   [[ "$arg" == "--kiosk" ]] && KIOSK=1
+  [[ "$arg" == "--stt" ]] && STT=1
 done
 
 CODE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -32,7 +42,11 @@ die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 
 say "System packages"
 sudo apt-get update -qq
-sudo apt-get install -y -qq python3-venv python3-pip python3-lgpio git-lfs >/dev/null
+sudo apt-get install -y -qq python3-venv python3-pip python3-lgpio git-lfs alsa-utils curl chromium >/dev/null
+# alsa-utils provides arecord (PTT mic) and curl is what kiosk.sh
+# uses to wait for the bridge; chromium is the kiosk browser. None
+# of the three was installed before: a fresh Pi relied on the OS
+# image shipping them, and a Lite image does not.
 git -C "$CODE_DIR/.." lfs install --local >/dev/null 2>&1 || true
 
 say "Python venv in $CODE_DIR/.venv"
@@ -41,8 +55,25 @@ if [[ ! -x "$CODE_DIR/.venv/bin/python" ]]; then
 fi
 "$CODE_DIR/.venv/bin/pip" install -q --upgrade pip
 "$CODE_DIR/.venv/bin/pip" install -q -r "$CODE_DIR/requirements.txt"
-"$CODE_DIR/.venv/bin/python" -c "import lgpio" 2>/dev/null \
-  || echo "WARN: lgpio not importable in the venv; GPIO will not work (apt python3-lgpio)"
+if ! "$CODE_DIR/.venv/bin/python" -c "import lgpio" 2>/dev/null; then
+  # A warning used to be all this got, and the bridge then crashed
+  # in a restart loop the first time it touched a pin. Fail hard
+  # when GPIO is actually enabled; warn only when it is off.
+  GPIO_ON="$(grep -E '^SI_GPIO_ENABLED=(1|true|yes)' "$CODE_DIR/.env" 2>/dev/null || true)"
+  if [[ -n "$GPIO_ON" ]]; then
+    die "lgpio not importable in the venv with SI_GPIO_ENABLED=1; GPIO will not work (apt python3-lgpio)"
+  fi
+  echo "WARN: lgpio not importable in the venv; GPIO will not work until python3-lgpio is installed"
+fi
+
+if [[ $STT == 1 ]]; then
+  say "STT (optional, after the bench pick: faster-whisper, default model base)"
+  # faster-whisper is NOT in requirements.txt on purpose: the bench
+  # test picks the STT model first. This flag installs it afterwards.
+  "$CODE_DIR/.venv/bin/pip" install -q faster-whisper
+  "$CODE_DIR/.venv/bin/python" -c "from faster_whisper import WhisperModel; print('faster-whisper OK')" \
+    || die "faster-whisper installed but not importable in the venv"
+fi
 
 say "Vault folders"
 VAULT="$(grep -E '^SI_VAULT_PATH=' "$CODE_DIR/.env" 2>/dev/null | cut -d= -f2- | tr -d '\r' || true)"
@@ -67,11 +98,28 @@ timedatectl show -p NTPSynchronized --value 2>/dev/null | grep -q yes \
   && echo "clock synced" || echo "WARN: clock not synced yet; the smoke check will test it"
 
 say "systemd units for user $RUN_USER, code dir $CODE_DIR"
-for unit in bridge coordinator; do
+# coordinator-b/c are rendered too (arena panes B and C had no unit
+# at all, so only pane A could ever run on the Pi). They are NOT
+# enabled here: start them deliberately, they share one vault.
+# si-gpio-safe-state is rendered too: it runs gpio_safe_state.py once
+# at boot so the LEDs start in a safe state even if the bridge never
+# starts (the bridge's ExecStopPost covers the stop path only).
+for unit in bridge coordinator coordinator-b coordinator-c si-gpio-safe-state; do
   sed -e "s|@USER@|$RUN_USER|g" -e "s|@CODE_DIR@|$CODE_DIR|g" \
     "$CODE_DIR/systemd/$unit.service" | sudo tee "/etc/systemd/system/$unit.service" >/dev/null
 done
 sudo systemctl daemon-reload
+# Every rendered unit must carry the lgpio pin factory, or gpiozero
+# falls back to a backend that does not work on Pi 5. Fail here,
+# not at first boot: GPIOZERO_PIN_FACTORY=lgpio is set in each
+# systemd template under code/systemd/.
+for unit in bridge coordinator coordinator-b coordinator-c si-gpio-safe-state; do
+  grep -q "Environment=GPIOZERO_PIN_FACTORY=lgpio" "/etc/systemd/system/$unit.service" \
+    || die "rendered $unit.service is missing GPIOZERO_PIN_FACTORY=lgpio; check code/systemd/$unit.service"
+done
+# Boot-time safe state is always enabled: re-running this script
+# re-enables an already enabled unit, which is a no-op.
+sudo systemctl enable si-gpio-safe-state.service >/dev/null
 
 if [[ $KIOSK == 1 ]]; then
   say "Kiosk units (Chromium for the mini screen and the monitor)"
@@ -114,12 +162,20 @@ EOF
 fi
 
 say "Free smoke check (no paid calls)"
+# The gate used to be the full smoke check, which FAILs t0/t2 with
+# no provider keys in .env, so a fresh Pi could never enable the
+# services at all, even though the console runs offline (replay,
+# typed intake, vault, screens). Gate --enable on --minimal (prices,
+# strings, GPIO backend) instead; the full check is advisory here.
 SMOKE_OK=1
-(cd "$CODE_DIR" && .venv/bin/python -m si_console.smoke) || SMOKE_OK=0
+(cd "$CODE_DIR" && .venv/bin/python -m si_console.smoke --minimal) || SMOKE_OK=0
+(cd "$CODE_DIR" && .venv/bin/python -m si_console.smoke) \
+  || echo "WARN: full smoke check failed (provider keys / tiers); services can still start offline, fill in keys before the booth"
 
 if [[ $ENABLE == 1 ]]; then
-  [[ $SMOKE_OK == 1 ]] || die "smoke check failed; fix it before enabling the services"
+  [[ $SMOKE_OK == 1 ]] || die "minimal smoke check failed; fix it before enabling the services"
   say "Enabling services"
+  sudo systemctl enable --now si-gpio-safe-state.service
   sudo systemctl enable --now bridge.service coordinator.service
   systemctl --no-pager --lines=0 status bridge.service coordinator.service || true
   # Start the kiosk too when its units are installed, even when this

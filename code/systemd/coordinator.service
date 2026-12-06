@@ -15,6 +15,7 @@ Requires=bridge.service
 Type=simple
 User=@USER@
 WorkingDirectory=@CODE_DIR@
+Environment=GPIOZERO_PIN_FACTORY=lgpio
 ExecStart=@CODE_DIR@/.venv/bin/python3 -m si_console.coordinator
 Restart=on-failure
 RestartSec=5

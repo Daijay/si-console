@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -30,6 +31,8 @@ from si_console.tools import (
     tools_for_role,
     validate_tool_call,
 )
+
+log = logging.getLogger(__name__)
 from si_console.vault import (
     TaskNote,
     append_log,
@@ -706,10 +709,10 @@ def _escalate(task: TaskNote, rounds: int, reason: str, log_lines: list) -> Loop
     )
     try:
         create_task(note, initial_status="blocked")
-    except Exception:
+    except Exception as exc:
         # The escalation note is helpful, not required. If it cannot
         # be created, the blocked task is still the truth.
-        pass
+        log.warning("escalation note could not be created: %s", exc)
     return LoopResult(task.id, False, rounds, result_reason, log_lines)
 
 

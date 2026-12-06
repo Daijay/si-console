@@ -1,4 +1,4 @@
-# SI Console kiosk unit for the 5 inch mini screen. TEMPLATE: @USER@
+# SI Console kiosk unit for the 7 inch mini screen (1024x600). TEMPLATE: @USER@
 # and @CODE_DIR@ are filled in by deploy/install_pi.sh, which writes
 # the result to /etc/systemd/system/kiosk-mini.service. Do not copy
 # this file by hand. @CODE_DIR@ is the repo's code/ folder.
@@ -13,7 +13,7 @@
 # WAYLAND_DISPLAY in the env file, or switch the Pi to X11. Confirm
 # the session and the window placement on the real Pi.
 [Unit]
-Description=SI Console kiosk, 5 inch mini screen
+Description=SI Console kiosk, 7 inch mini screen
 After=bridge.service
 Requires=bridge.service
 
@@ -22,7 +22,9 @@ Type=simple
 User=@USER@
 WorkingDirectory=@CODE_DIR@
 Environment=DISPLAY=:0
+Environment=GPIOZERO_PIN_FACTORY=lgpio
 Environment=SI_KIOSK_POSITION=0,0
+Environment=SI_KIOSK_SIZE=1024,600
 EnvironmentFile=-/etc/default/si-kiosk-mini
 ExecStart=@CODE_DIR@/deploy/kiosk.sh mini
 Restart=on-failure

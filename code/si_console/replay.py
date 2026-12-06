@@ -22,6 +22,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import time
 from datetime import date
 
@@ -35,6 +36,8 @@ from si_console.vault import (
     new_task_body,
     update_status,
 )
+
+log = logging.getLogger(__name__)
 
 # Fixed replay dates. These are in the demo script; the price files
 # go to 2023-12-29, so both dates have 60 trading days of history.
@@ -89,23 +92,45 @@ def build_task(scenario: str, result: dict) -> TaskNote:
     )
 
 
+def assert_offline_safe() -> None:
+    """Guard for code about to make a model or network call.
+
+    Raises RuntimeError when SI_OFFLINE_DEMO=1, because no model or
+    network call is permitted in offline demo mode. replay.py itself
+    makes no network or model calls by construction: it only reads
+    committed price CSVs via rules_engine, writes vault notes and
+    state.json, and publishes outbox messages. There is no network
+    blocking mechanism here; this guard is for callers to check
+    before they call out, and the offline test proves run() still
+    completes with socket calls stubbed to raise."""
+    if config.OFFLINE_DEMO:
+        raise RuntimeError(
+            "Offline demo (SI_OFFLINE_DEMO=1): model/network calls "
+            "are not permitted; replay only."
+        )
+
+
 def _write_state(
     store: StateStore,
     task_id: str,
     word: str,
     status: str,
     scenario: str,
+    offline: bool = False,
 ) -> dict:
-    store.update(
-        current_task_id=task_id,
-        current_agent="execution",
-        current_status=status,
-        approval_pending=False,
-        mode="replay",
-        replay=scenario,
-        replay_word=word,
-        lang=config.LANG,
-    )
+    fields: dict = {
+        "current_task_id": task_id,
+        "current_agent": "execution",
+        "current_status": status,
+        "approval_pending": False,
+        "mode": "replay",
+        "replay": scenario,
+        "replay_word": word,
+        "lang": config.LANG,
+    }
+    if offline:
+        fields["offline_demo"] = True
+    store.update(**fields)
     return store.read()
 
 
@@ -113,14 +138,24 @@ def run(
     scenario: str = "2020",
     store: StateStore | None = None,
     sleep=None,
+    offline: bool = False,
 ) -> dict:
     """Run one recorded scenario. Sleep is injectable so tests are
-    instant. Returns the final state, the ranking and the task id."""
+    instant. Returns the final state, the ranking and the task id.
+    offline=True marks the run as an offline demo in state.json
+    (mode "replay", offline_demo True, and a degraded entry); it
+    changes no numbers, because replay makes no model or network
+    calls by construction (see assert_offline_safe)."""
     scenario = str(scenario)
     result = ranking(scenario)
     store = store or StateStore()
     sleep = sleep if sleep is not None else time.sleep
     task = build_task(scenario, result)
+    if offline:
+        existing = store.read().get("degraded") or []
+        entry = "Offline demo: replay only, no model calls."
+        if entry not in existing:
+            store.update(degraded=[*existing, entry])
 
     # A fresh vault is expected. A note left by a previous run in the
     # same vault must be replaced: blocked and done are terminal, so
@@ -140,7 +175,7 @@ def run(
     for word, status, seconds, message_id in STEPS:
         if message_id:
             outbox.publish("message", message_id, config.LANG)
-        _write_state(store, task.id, word, status, scenario)
+        _write_state(store, task.id, word, status, scenario, offline=offline)
         if status == "queued":
             update_status(task.id, "queued")
         else:
@@ -167,7 +202,8 @@ def run_recording(store: StateStore | None = None, sleep=None) -> dict:
         task_id = str(event.get("task_id", ""))
         try:
             task = read_note(task_id)
-        except Exception:
+        except Exception as exc:
+            log.debug("replay skipped unreadable task %s: %s", task_id, exc)
             continue
         call = {
             "function": {
@@ -186,17 +222,25 @@ def run_recording(store: StateStore | None = None, sleep=None) -> dict:
 
 
 def main() -> None:
+    import argparse
     import sys
 
     from si_console.vault import ensure_vault
 
-    scenario = sys.argv[1] if len(sys.argv) > 1 else config.REPLAY_SCENARIO
+    parser = argparse.ArgumentParser(prog="replay")
+    parser.add_argument("scenario", nargs="?", default=None)
+    parser.add_argument("--scenario", dest="scenario_opt", default=None)
+    parser.add_argument("--offline", action="store_true")
+    args = parser.parse_args(sys.argv[1:])
+    scenario = args.scenario_opt or args.scenario or config.REPLAY_SCENARIO
+    # --offline wins; otherwise SI_OFFLINE_DEMO from config applies.
+    offline = bool(args.offline or config.OFFLINE_DEMO)
     try:
         # A fresh checkout has no vault yet. The replay is the offline
         # demo path, so create the vault folders instead of crashing
         # with a VaultError traceback (see vault.ensure_vault).
         ensure_vault()
-        result = run(scenario)
+        result = run(scenario, offline=offline)
     except ValueError as exc:
         print(exc)
         raise SystemExit(2) from None
@@ -206,6 +250,8 @@ def main() -> None:
             print(f"Fix: {exc.remedy}")
         raise SystemExit(2) from None
     print(f"Replay {scenario}: {result['ranking']['proposal_text']}")
+    if offline:
+        print("Offline demo: replay only, no model calls.")
     print(f"State written to {config.STATE_PATH}")
 
 

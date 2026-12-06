@@ -2,9 +2,9 @@
 
 The written GPIO map for SI Console. `code/si_console/gpio_map.py` is the source of truth and this document must match it. Current values as decided by the owner (Jayden), 2026-11-24. First extracted from ARCHITECTURE.md on 2026-11-22; the earlier text is in git history. `blueprints/R5/wiring_diagram_R5.svg` must match too.
 
-## Status LEDs and button LEDs (ULN2003 or six IRLZ44N MOSFETs)
+## Status LEDs and button LEDs (six IRLZ44N MOSFETs)
 
-2026-12-02: the trimmed booth build uses six IRLZ44N logic-level N-channel MOSFETs, one per LED, instead of a ULN2003AN. Both switch the low side of the LED and GPIO HIGH still turns it on, so no pin or software change is needed. MOSFET gate to GPIO through a small resistor, source to GND, drain to LED cathode. Keep the existing LED resistors.
+2026-12-02: the trimmed booth build uses six IRLZ44N logic-level N-channel MOSFETs, one per LED, instead of a ULN2003AN. Both switch the low side of the LED and GPIO HIGH still turns it on, so no pin or software change is needed. MOSFET gate to GPIO through a small resistor, source to GND, drain to LED cathode. Keep the existing LED resistors. The ULN2003 input/output columns below are the old build, kept so an old perfboard can still be read; the trimmed build wires the MOSFET column instead (gate = GPIO pin, drain = LED cathode, source = GND bus).
 
 | LED | Colour | GPIO | Physical pin | ULN2003 input | ULN2003 output | Resistor |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -30,7 +30,7 @@ The written GPIO map for SI Console. `code/si_console/gpio_map.py` is the source
 
 - The kill switch, push to talk and EN/ZH toggle grounds all go to the **common GND bus on the perfboard**.
 - The bus is fed from Pi GND **pins 6, 9 and 14**.
-- ULN2003 GND (pin 8) and IN7 (pin 7) connect to the same bus.
+- Each MOSFET source connects to the same bus. (Old ULN2003 build: chip GND pin 8 and IN7 pin 7 to the same bus.)
 - The green button ground goes to Pi pin 14 and the red button ground to Pi pin 20.
 
 ## Software settings
@@ -45,7 +45,50 @@ Off means the agent has no task. Solid on means the agent is working. Slow blink
 
 The green button LED glows when an approval is pending. The red button LED glows when kill is active.
 
-## ULN2003 wiring
+## IRLZ44N MOSFET wiring (trimmed build, what is actually wired)
+
+One IRLZ44N per LED, TO-220. Gate to the GPIO pin through a 220 ohm
+series resistor, source to the GND bus, drain to the LED cathode. A
+10k ohm resistor from the gate to GND holds the gate low when nothing
+is driving it. A MOSFET gate draws almost no current, so a 3.3V GPIO
+pin drives it directly; the gate resistors are not current limiters
+for the LED. The full path per channel is: GPIO pin, 220 ohm series
+resistor, MOSFET gate, with a 10k ohm resistor from that gate to GND.
+
+Status LED path: 5V rail, resistor, LED anode (long leg), LED cathode (short leg), MOSFET drain, MOSFET source, GND bus. The resistor is on the anode side.
+
+Button LED path: 5V rail, button LED with its built-in resistor, MOSFET drain. No extra resistor. Check on the bench that the delivered buttons do have the built-in resistor, and measure the current, before leaving them powered.
+
+The 5V rail comes from Pi pins 2 and 4. LEDs are never powered from a GPIO pin.
+
+## Gate pull-downs
+
+Every MOSFET gate gets two resistors, one per channel, six of each:
+
+- 10k ohm, 1/4W, from the MOSFET gate to GND (qty 6). This is the
+  pull-down. It holds the gate low during boot and before gpiozero
+  drives the pin, so the LED cannot turn on from a floating gate.
+- 220 ohm, 1/4W, in series between the GPIO pin and the MOSFET gate
+  (qty 6). It limits the brief current that charges the gate
+  capacitance when the pin switches.
+
+Reason: a MOSFET gate is high impedance, so with nothing driving it
+the gate floats and the LED state is undefined. The pull-down gives
+it a defined low state. The boot direction matters too: GPIO 9-27
+start pull-down and GPIO 0-8 start pull-up, so gates on GPIO 9-27
+are the safe choice, and that is the choice already made in
+`code/si_console/gpio_map.py`: all six LED gates are GPIO 5, 6, 13,
+19, 20 and 21, inside the 9-27 pull-down range. The 10k ohm
+pull-down is still fitted on every channel; the boot pull direction
+is a backup, not the mechanism the build relies on. Both resistors
+are listed as explicit rows in `bom/BOM_MINIMAL.csv`; the resistor
+kit may already cover them, so check the kit before ordering more.
+
+Per channel, the wiring order is: GPIO pin, 220 ohm series resistor,
+MOSFET gate, and from that same gate node a 10k ohm resistor to the
+GND bus. MOSFET source to the GND bus, drain to the LED cathode.
+
+## ULN2003 wiring (old build, not wired in the trimmed build)
 
 The ULN2003 is a 7 channel Darlington array, DIP-16. Pinout, confirmed from the datasheet: inputs pins 1 to 7 (IN1 to IN7), GND pin 8 (common emitter), COM pin 9 (common cathode of the flyback diodes, to the 5V rail), outputs in reverse order from pin 16 (OUT1) to pin 10 (OUT7). IN1 drives OUT1, IN2 drives OUT2, and so on. Check the pin numbers, not the physical position.
 
@@ -57,7 +100,7 @@ The 5V rail comes from Pi pins 2 and 4. LEDs are never powered from a GPIO pin.
 
 ## Resistor check
 
-R = (5 - Vf - Vce_sat) / I, so I = (5 - Vf - Vce_sat) / R. Vce_sat about 0.8V at 10 to 20 mA, estimated. Every forward voltage below is an estimate until measured on the bench with a multimeter.
+R = (5 - Vf - Vdrop) / I, so I = (5 - Vf - Vdrop) / R. In the trimmed MOSFET build Vdrop is the MOSFET drop, Rds(on) times I, negligible at these currents, so I is about (5 - Vf) / R: green 18.7 mA, white and blue 18.0 mA, yellow 13.2 mA, all inside the 5 to 20 mA pass band. The table below is the old ULN2003 build, where Vdrop is Vce_sat, about 0.8V at 10 to 20 mA, estimated. Every forward voltage below is an estimate until measured on the bench with a multimeter.
 
 | LED | Vf (not yet measured) | Resistor | Current |
 | --- | --- | --- | --- |
@@ -68,6 +111,6 @@ R = (5 - Vf - Vce_sat) / I, so I = (5 - Vf - Vce_sat) / R. Vce_sat about 0.8V at
 
 Pass if each LED draws 5 to 20 mA, measured. A 1/4W resistor is fine.
 
-Total LED current: about 43 mA for the 4 status LEDs plus 10 to 20 mA for each button LED, about 63 to 83 mA, estimated. The ULN2003 can sink 500 mA per channel, unconfirmed from the datasheet. Heat in the chip is about 0.07W, estimated. No heatsink is needed.
+Total LED current: about 43 mA for the 4 status LEDs plus 10 to 20 mA for each button LED, about 63 to 83 mA, estimated (old ULN2003 build). In the MOSFET build the 4 status LEDs draw about 68 mA total at the currents above, so about 88 to 108 mA with both button LEDs. The IRLZ44N can sink far more than that per channel. No heatsink is needed.
 
-Common mistakes to avoid: do not connect an LED anode to a GPIO pin. Do not connect a ULN2003 output to 5V. Do not connect COM to ground. Do not leave the ULN2003 GND unconnected. Do not leave IN7 floating.
+Common mistakes to avoid: do not connect an LED anode to a GPIO pin. Do not connect a MOSFET drain to 5V (drain goes to the LED cathode, source to GND). Do not leave a MOSFET source unconnected. (Old build: do not connect a ULN2003 output to 5V. Do not connect COM to ground. Do not leave the ULN2003 GND unconnected. Do not leave IN7 floating.)

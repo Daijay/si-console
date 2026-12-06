@@ -389,7 +389,19 @@ def check_minimal() -> list[Check]:
     else:
         out.append(Check(PASS, "replay prices", f"{len(SECTOR_TICKERS) + 1} CSVs in {data}"))
     if config.GPIO_ENABLED:
-        out.append(Check(PASS, "GPIO", f"enabled, driver {config.LED_DRIVER}"))
+        # The old check passed on the flag alone, without touching a
+        # pin: --minimal said "Minimal build ready" on a laptop with
+        # no Pi at all. Probe the Pi backend instead: gpiozero on Pi 5
+        # needs lgpio (python3-lgpio, installed by install_pi.sh).
+        # A missing lgpio means RealGPIO raises BadPinFactory at
+        # bridge start.
+        try:
+            import lgpio  # noqa: F401 - probe only, Pi backend must exist
+
+            out.append(Check(PASS, "GPIO", f"enabled, driver {config.LED_DRIVER}, lgpio present"))
+        except ImportError:
+            out.append(Check(FAIL, "GPIO", "enabled but lgpio is not importable; "
+                                           "GPIO will not work (install python3-lgpio on the Pi)"))
         optional = [
             name
             for name, on in (

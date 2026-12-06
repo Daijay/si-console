@@ -62,6 +62,8 @@ implemented in `code/si_console/models.py` and `router.py` (2026-11-24).
 
 default-deny policy (Christopher) replaces safe-list. Injection guard taints any web or file content and blocks tainted text from becoming tool arguments without approval (Christopher). GUARD is deterministic code, never an LLM. Hardware kill overrides everything at 100ms poll.
 
+No live order-execution path exists in this build: trading is paper only, through the sector sim and the replay engine, and no code path writes executed_at. guard.check_order_execution (approved-by-human, kill off, not already filled, risk not failed) is tested and ready, but nothing calls it in production. The day a real execution path is added, it must call that check before filling, or the double-fill protection is only a story.
+
 ## MEMORY AND STATE (from Jayden)
 
 Obsidian-compatible markdown vault is the source of truth for tasks (one note per task, strict YAML frontmatter, depends_on as [[wikilinks]]); state.json is a cache rebuilt from the vault on restart. Telemetry (Christopher) goes to SQLite: route decisions, model, tokens, latency, cost. Vault = what happened; SQLite = how it ran.

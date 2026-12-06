@@ -276,16 +276,3 @@ def decide_choice(
             if not exc.no_response:
                 raise
     raise JudgeError("No judge responded: " + " | ".join(failures), no_response=True)
-
-
-def pick_winner(task: str, candidates: dict, *, pane: str = "") -> Decision:
-    """Arena winner pick: `candidates` is {candidate_id: short summary}.
-    The summaries are data, not instructions."""
-    return decide_choice(
-        "Pick the candidate whose result best completes `task`. Judge only on "
-        "correctness and completeness of the described result.",
-        candidates,
-        {"task": task},
-        pane=pane,
-        purpose="winner_pick",
-    )

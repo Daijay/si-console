@@ -93,3 +93,24 @@ def test_minimal_smoke_reports_missing_price_files(tmp_path, monkeypatch):
     out = io.StringIO()
     assert smoke.run(minimal=True, out=out) == 1
     assert "replay prices" in out.getvalue()
+
+
+def test_minimal_smoke_fails_without_lgpio_when_gpio_enabled(monkeypatch):
+    """H7: --minimal must not certify GPIO on a machine with no Pi
+    backend. With GPIO enabled and no lgpio importable, it FAILs."""
+    monkeypatch.setattr(config, "GPIO_ENABLED", True)
+    monkeypatch.setitem(sys.modules, "lgpio", None)
+    out = io.StringIO()
+    assert smoke.run(minimal=True, out=out) == 1
+    assert "lgpio" in out.getvalue()
+
+
+def test_minimal_smoke_passes_gpio_with_lgpio_present(monkeypatch):
+    """H7: the same check passes when the Pi backend is present."""
+    import types
+
+    monkeypatch.setattr(config, "GPIO_ENABLED", True)
+    monkeypatch.setitem(sys.modules, "lgpio", types.ModuleType("lgpio"))
+    out = io.StringIO()
+    assert smoke.run(minimal=True, out=out) == 0
+    assert "lgpio present" in out.getvalue()
