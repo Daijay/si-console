@@ -47,13 +47,46 @@ The green button LED glows when an approval is pending. The red button LED glows
 
 ## IRLZ44N MOSFET wiring (trimmed build, what is actually wired)
 
-One IRLZ44N per LED, TO-220. Gate to the GPIO pin, source to the GND bus, drain to the LED cathode. A MOSFET gate draws almost no current, so a 3.3V GPIO pin drives it directly; the gate resistor in BOM_MINIMAL.csv is a small series resistor, not a current limiter for the LED.
+One IRLZ44N per LED, TO-220. Gate to the GPIO pin through a 220 ohm
+series resistor, source to the GND bus, drain to the LED cathode. A
+10k ohm resistor from the gate to GND holds the gate low when nothing
+is driving it. A MOSFET gate draws almost no current, so a 3.3V GPIO
+pin drives it directly; the gate resistors are not current limiters
+for the LED. The full path per channel is: GPIO pin, 220 ohm series
+resistor, MOSFET gate, with a 10k ohm resistor from that gate to GND.
 
 Status LED path: 5V rail, resistor, LED anode (long leg), LED cathode (short leg), MOSFET drain, MOSFET source, GND bus. The resistor is on the anode side.
 
 Button LED path: 5V rail, button LED with its built-in resistor, MOSFET drain. No extra resistor. Check on the bench that the delivered buttons do have the built-in resistor, and measure the current, before leaving them powered.
 
 The 5V rail comes from Pi pins 2 and 4. LEDs are never powered from a GPIO pin.
+
+## Gate pull-downs
+
+Every MOSFET gate gets two resistors, one per channel, six of each:
+
+- 10k ohm, 1/4W, from the MOSFET gate to GND (qty 6). This is the
+  pull-down. It holds the gate low during boot and before gpiozero
+  drives the pin, so the LED cannot turn on from a floating gate.
+- 220 ohm, 1/4W, in series between the GPIO pin and the MOSFET gate
+  (qty 6). It limits the brief current that charges the gate
+  capacitance when the pin switches.
+
+Reason: a MOSFET gate is high impedance, so with nothing driving it
+the gate floats and the LED state is undefined. The pull-down gives
+it a defined low state. The boot direction matters too: GPIO 9-27
+start pull-down and GPIO 0-8 start pull-up, so gates on GPIO 9-27
+are the safe choice, and that is the choice already made in
+`code/si_console/gpio_map.py`: all six LED gates are GPIO 5, 6, 13,
+19, 20 and 21, inside the 9-27 pull-down range. The 10k ohm
+pull-down is still fitted on every channel; the boot pull direction
+is a backup, not the mechanism the build relies on. Both resistors
+are listed as explicit rows in `bom/BOM_MINIMAL.csv`; the resistor
+kit may already cover them, so check the kit before ordering more.
+
+Per channel, the wiring order is: GPIO pin, 220 ohm series resistor,
+MOSFET gate, and from that same gate node a 10k ohm resistor to the
+GND bus. MOSFET source to the GND bus, drain to the LED cathode.
 
 ## ULN2003 wiring (old build, not wired in the trimmed build)
 

@@ -71,6 +71,14 @@ VAULT_PATH = Path(_vault) if _vault else PROJECT_ROOT / "vault" / "si-console"
 # Folders inside the vault that never hold real notes.
 VAULT_IGNORE_DIRS = {".obsidian", ".trash", ".git", "node_modules", ".venv"}
 
+# Part failure log: one JSON line per failed part check, written by
+# si_console.parts.log_part_failure. Default is under the vault log
+# dir; override with SI_PART_FAILURES_LOG. Never a laptop path.
+PART_FAILURES_LOG = Path(
+    os.getenv("SI_PART_FAILURES_LOG", "").strip()
+    or VAULT_PATH / "log" / "part_failures.log"
+)
+
 # State file for the screens. Outside the vault. The dashboard reads it.
 # The vault wins if state.json and the vault ever disagree.
 # "or" and not a getenv default: an empty SI_STATE_PATH= line in .env
@@ -197,6 +205,82 @@ VOICE_ENABLED = os.getenv("SI_VOICE_ENABLED", "").strip().lower() in (
 # The value is documentation and a smoke-check label only. No GPIO
 # logic branches on it: polarity is identical.
 LED_DRIVER = os.getenv("SI_LED_DRIVER", "mosfet").strip().lower()
+
+# --- Degraded modes (assembly day) --------------------------------------
+# A part can be missing or dead on assembly day and the console must
+# still start and run. These flags describe what is degraded; they
+# never change pin assignments (gpio_map.py is the only pin source)
+# and never invent a fake part. The kiosk-monitor unit is skipped
+# when SI_SINGLE_SCREEN=1; the bringup/install scripts read that
+# flag, this module only reports it. See .env.example for the flags.
+NO_MIC = os.getenv("SI_NO_MIC", "").strip().lower() in ("1", "true", "yes")
+SINGLE_SCREEN = os.getenv("SI_SINGLE_SCREEN", "").strip().lower() in (
+    "1", "true", "yes"
+)
+OFFLINE_DEMO = os.getenv("SI_OFFLINE_DEMO", "").strip().lower() in (
+    "1", "true", "yes"
+)
+
+
+def parse_dead_leds(raw: str) -> frozenset[str]:
+    """Parse SI_DEAD_LED into canonical LED names.
+
+    Accepts LED names from gpio_map STATUS_LEDS/BUTTON_LEDS
+    (case-insensitive, e.g. "COORD", "coord", "AGENT 1", "agent1",
+    "green button"), and GPIO pin numbers (5, 6, 13, 19, 20, 21).
+    Unknown names are ignored with a stderr warning, never a crash.
+    An empty value means no dead LEDs."""
+    from si_console.gpio_map import BUTTON_LEDS, STATUS_LEDS
+
+    all_leds = {**STATUS_LEDS, **BUTTON_LEDS}
+    by_name = {name.lower(): name for name in all_leds}
+    by_name["agent1"] = "AGENT 1"
+    by_name["agent2"] = "AGENT 2"
+    by_pin = {str(pin): name for name, pin in all_leds.items()}
+    dead: set[str] = set()
+    for part in str(raw or "").split(","):
+        token = part.strip()
+        if not token:
+            continue
+        name = by_name.get(token.lower()) or by_pin.get(token)
+        if name is None:
+            print(
+                f"WARN: SI_DEAD_LED={token!r} is not a known LED; ignoring it",
+                file=sys.stderr,
+            )
+            continue
+        dead.add(name)
+    return frozenset(dead)
+
+
+DEAD_LEDS: frozenset[str] = parse_dead_leds(
+    ",".join(
+        part
+        for part in (os.getenv("SI_DEAD_LED", ""), os.getenv("SI_DEAD_LEDS", ""))
+        if part.strip()
+    )
+)
+
+
+def degraded_summary() -> list[str]:
+    """Plain-English degraded-mode lines for state.json and the
+    screens. Empty when nothing is degraded."""
+    lines: list[str] = []
+    if NO_MIC:
+        lines.append(
+            "Mic disabled (SI_NO_MIC=1): voice off, type commands instead."
+        )
+    if SINGLE_SCREEN:
+        lines.append(
+            "Single screen (SI_SINGLE_SCREEN=1): monitor kiosk not started."
+        )
+    for name in sorted(DEAD_LEDS):
+        lines.append(f"LED dead (SI_DEAD_LED={name}): {name} LED skipped.")
+    if OFFLINE_DEMO:
+        lines.append(
+            "Offline demo (SI_OFFLINE_DEMO=1): replay only, no model calls."
+        )
+    return lines
 
 # --- Push to talk (STT) ---------------------------------------------------
 # Hold-to-record on the PTT button. faster-whisper is the default

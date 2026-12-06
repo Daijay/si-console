@@ -24,6 +24,7 @@ sources = [
     ROOT / "dashboard" / "mockups" / "js" / "live.js",
     ROOT / "dashboard" / "mockups" / "js" / "mini.js",
     ROOT / "dashboard" / "mockups" / "js" / "monitor.js",
+    ROOT / "dashboard" / "mockups" / "js" / "parts.js",
 ]
 text = "\n".join(p.read_text(encoding="utf-8") for p in sources)
 ids = set(re.findall(r"ui_[a-z][A-Za-z0-9_]*", text))

@@ -104,6 +104,8 @@ def transcribe_file(path: str | Path, lang: str = "en", model=None) -> str:
     transcribe method; tests pass a fake, production loads (and
     caches) the configured model."""
     name = provider()
+    if config.NO_MIC:
+        raise STTUnavailable("Mic disabled (SI_NO_MIC=1)")
     if name == "faster-whisper":
         return _transcribe_faster_whisper(path, lang, model)
     raise STTUnavailable(
@@ -191,6 +193,8 @@ class Recorder:
         it first, or a re-press leaks one temp file per hold."""
         if self.recording:
             return None
+        if config.NO_MIC:
+            raise STTUnavailable("Mic disabled (SI_NO_MIC=1)")
         if self._path is not None:
             self._path.unlink(missing_ok=True)
             self._path = None
