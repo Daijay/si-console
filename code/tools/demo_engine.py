@@ -32,14 +32,14 @@ _LOCK = threading.Lock()
 DEFAULT_PROMPT = "Three different calculator styles, each with a clear visual focus."
 
 
-def log(pane: str, kind: str, text: str) -> None:
+def log(pane: str, kind: str, text: str, model: str = "") -> None:
     """One terminal line. Never writes back to the pane event files:
     the real coordinator and tool write those, and mirroring terminal
     lines into them creates an infinite feedback loop."""
     with _LOCK:
         STATE["seq"] += 1
         line = {"seq": STATE["seq"], "t": time.strftime("%H:%M:%S"),
-                "pane": pane, "kind": kind, "text": text}
+                "pane": pane, "kind": kind, "text": text, "model": model}
         STATE["logs"].append(line)
         STATE["logs"] = STATE["logs"][-400:]
         STATE["version"] += 1
@@ -77,9 +77,18 @@ def _stream_events() -> None:
             if count < seen.get(pane, 0):
                 seen[pane] = 0
             for event in events[seen.get(pane, 0):]:
-                kind = {"COORD": "model", "GUARD": "guard", "EXEC": "tool",
-                        "APP": "done"}.get(event.get("agent"), "agent")
-                log(pane, kind, f"{event.get('label', '')} {event.get('detail', '')}".strip())
+                agent = event.get("agent", "")
+                detail = event.get("detail", "")
+                model = detail.split()[0] if detail else ""
+                if agent in ("BUILDER", "QA", "UI"):
+                    kind = f"worker:{agent}"
+                elif agent == "COORD" and "model" in event.get("label", "").lower():
+                    kind = "orch"
+                else:
+                    kind = {"COORD": "model", "GUARD": "guard", "EXEC": "tool",
+                            "APP": "done"}.get(agent, "agent")
+                log(pane, kind, f"{event.get('label', '')} {detail}".strip(),
+                    model=model if kind.startswith("worker:") or kind == "orch" else "")
             seen[pane] = count
         time.sleep(0.2)
 
@@ -151,6 +160,13 @@ def snapshot(since: int = 0) -> dict:
             if (root / "usage.json").is_file() else {},
             "last": last.get("label", ""),
             "events": events,
+            "qa": json.loads((root / "qa.json").read_text(encoding="utf-8"))
+            if (root / "qa.json").is_file() else {},
+            "worker_models": {
+                e.get("agent"): e.get("detail", "").split()[0]
+                for e in events if e.get("agent") in ("BUILDER", "QA", "UI")
+                and e.get("detail")
+            },
             # Explicit machine state, as UI_SPEC.md requires.
             "machine_state": (
                 "AWAITING_APPROVAL" if last.get("status") == "waiting"
@@ -220,29 +236,111 @@ def _run_pane(pane: str, spec: dict, prompt: str, cap: float) -> dict | None:
     demo_events.append(pane, "COORD", "waiting", "Task queued", task_id)
     log(pane, "task", f"queued {task_id} · {spec['style']}")
 
-    snippet = (
-        "import sys\n"
-        "from si_console import config, coordinator\n"
-        "from si_console.guard import GuardState\n"
-        "coordinator.SYSTEM_PROMPT = " + repr(SYSTEM) + "\n"
-        "r = coordinator.run_task(sys.argv[1], GuardState(), config.COORDINATOR_PANE)\n"
-        "print('RESULT', r.done, r.reason_code, r.rounds_used)\n"
-    )
+    # The orchestrator's job is to deploy subagents. This script makes
+    # three real dispatch_worker calls (builder, QA, UI) through the
+    # router, then applies the UI worker's theme with write_demo_app.
+    snippet = r'''
+import sys, json, re, time
+from pathlib import Path
+sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+from si_console import config, tool_runtime, router, models, demo_events
+task_id, prompt, style = sys.argv[1], sys.argv[2], sys.argv[3]
+pane = config.COORDINATOR_PANE
+app_id = "pane-" + pane.lower()
+outputs = {}
+
+try:
+    try:
+        orch = models.complete(
+            config.T0,
+            "Plan three subagents for this demo: builder, UI, QA. Return one short line naming each.",
+            system="You are the orchestrator. Deploy subagents; do not build the app yourself.",
+            pane=pane,
+        )
+    except Exception:
+        orch = models.complete(
+            config.T0,
+            "Plan three subagents for this demo: builder, UI, QA. Return one short line naming each.",
+            system="You are the orchestrator. Deploy subagents; do not build the app yourself.",
+            pane=None,
+        )
+    print("ORCH|%s|%s|%s" % (orch.provider, orch.model, orch.text[:160].replace("\n", " ")))
+except Exception as exc:
+    print("ORCH|none|none|%s" % str(exc).replace("\n", " ")[:160])
+
+def run_worker(role, skill, text):
+    args = {"agent": router.SKILL_TIERS.get(skill, "t2"), "prompt": text, "skill": skill, "task_id": task_id, "role": role}
+    try:
+        result = tool_runtime.dispatch_worker(args)
+    except Exception as exc:
+        print("WORKER|%s|error|none|none|%s" % (role, str(exc)[:200]))
+        demo_events.append(config.COORDINATOR_PANE, role, "error", f"Worker {role}", str(exc)[:80])
+        return ""
+    out = str(result.get("text", ""))
+    outputs[role] = out
+    print("WORKER|%s|%s|%s|%s|%s" % (role, result.get("status", ""), result.get("tier", ""), result.get("model", ""), out[:300].replace("\n", " ")))
+    return out
+
+run_worker("BUILDER", "code", "Return compact JSON only: {\"operations\":[\"+\",\"-\",\"*\",\"/\"],\"clear\":true}. Build the calculator functions for: " + prompt)
+ui_out = run_worker("UI", "slides", "Return compact JSON only: {\"name\",\"background\",\"color\",\"accent\",\"font\",\"radius\",\"scale\"}. Choose a " + style + " visual style for: " + prompt)
+
+theme = None
+match = re.search(r"\{.*\}", ui_out, re.S)
+if match:
+    try:
+        theme = json.loads(match.group(0))
+    except Exception:
+        theme = None
+if not theme:
+    theme = {"name": "Fallback", "background": "#f4f6f8", "color": "#15151c", "accent": "#5b6cff", "font": "system-ui, sans-serif", "radius": 18, "scale": 105}
+write_result = tool_runtime.write_demo_app({"app_id": app_id, "theme": theme})
+
+# Let the live compiler build the app, then QA the real files.
+app_dir = Path(config.DEMO_APP_DIR) / app_id
+for _ in range(24):
+    if (app_dir / "index.html").is_file() and (app_dir / "app.js").is_file():
+        break
+    time.sleep(0.25)
+index = (app_dir / "index.html").read_text(encoding="utf-8") if (app_dir / "index.html").is_file() else ""
+script = (app_dir / "app.js").read_text(encoding="utf-8") if (app_dir / "app.js").is_file() else ""
+summary = "buttons=%d display=%s usage=%s zero_guard=%s" % (
+    index.count("data-key"), "id=\"display\"" in index, "demo-usage" in index, "ERR" in script
+)
+qa_out = run_worker("QA", "debug", "QA this real calculator: " + summary + ". Return compact JSON only: {\"pass\":true/false,\"checks\":[{\"name\",\"ok\"}],\"fixes\":[\"...\"]}. Report actual defects, not a template. User goal: " + prompt)
+qa_out = qa_out.replace("```json", "").replace("```", "")
+qa_match = re.search(r"\{.*\}", qa_out, re.S)
+qa = {"pass": False, "checks": [], "fixes": ["QA returned no valid JSON"]}
+if qa_match:
+    try:
+        parsed = json.loads(qa_match.group(0))
+        if isinstance(parsed, dict):
+            qa = parsed
+    except Exception:
+        pass
+(app_dir / "qa.json").write_text(json.dumps(qa, indent=2, ensure_ascii=False), encoding="utf-8")
+print("RESULT", "done" if write_result.get("status") == "themed" else "failed", "1")
+'''
     stop_watch = threading.Event()
     watcher = threading.Thread(
         target=_watch_theme, args=(app, spec, stop_watch), daemon=True
     )
     watcher.start()
     proc = subprocess.Popen(
-        [d.PY, "-c", snippet, task_id], cwd=str(d.CODE), env=env,
+        [d.PY, "-c", snippet, task_id, prompt, spec["style"]],
+        cwd=str(d.CODE), env=env,
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        encoding="utf-8", errors="replace",
     )
     assert proc.stdout is not None
     for raw in proc.stdout:
         line = raw.strip()
         if not line:
             continue
-        if line.startswith("tier t0"):
+        if line.startswith("ORCH|"):
+            _, provider, model, text = line.split("|", 3)
+            log(pane, "orch", f"{provider}/{model} {text[:160]}",
+                model=f"{provider}/{model}")
+        elif line.startswith("tier t0"):
             log(pane, "warn", line)
         elif line.startswith("RESULT"):
             log(pane, "result", line)
@@ -272,6 +370,9 @@ def _run_pane(pane: str, spec: dict, prompt: str, cap: float) -> dict | None:
 def _run(prompt: str) -> None:
     try:
         load_dotenv(d.ENV_FILE)
+        from si_console import config as live_config
+        live_config.DEMO_MODE = True
+        live_config.DEMO_APP_DIR = d.DEMO / "apps"
         os.environ["SI_DEMO_MODE"] = "1"
         os.environ["SI_DEMO_APP_DIR"] = str(d.DEMO / "apps")
         cap = float(os.getenv("SI_DEMO_MAX_USD", "2.0"))

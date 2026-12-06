@@ -285,6 +285,7 @@ def dispatch_worker(args: dict) -> dict:
     prompt = str(args["prompt"]).strip()
     skill = str(args["skill"])
     task_id = str(args.get("task_id", ""))
+    role = str(args.get("role", ""))
     if not prompt or len(prompt) > 4000:
         raise ToolError("BAD_SCHEMA", "Worker prompt must be 1 to 4000 characters.")
     # The target task must exist. A stale id must not become a worker
@@ -343,9 +344,17 @@ def dispatch_worker(args: dict) -> dict:
         content=f"Task: {task_id}\nSkill: {skill}\n\n{text[:10000]}",
         task_id=task_id,
     )
+    if config.DEMO_MODE and role:
+        from si_console import demo_events
+        demo_events.append(
+            config.COORDINATOR_PANE, role, "dispatched",
+            f"Worker {role}", f"{getattr(reply, 'model', '')} {text[:80]}",
+        )
     return {
         "status": "dispatched",
         "tier": result.route.tier,
+        "provider": getattr(reply, "provider", ""),
+        "model": getattr(reply, "model", ""),
         "route_reason": result.route.reason,
         "task_id": task_id,
         "note": name,

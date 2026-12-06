@@ -2,6 +2,14 @@
 
 Dated log of decisions and revisions. Newest first.
 
+## 2026-12-06, subagent quadrants, model labels and QA
+- Each orchestrator now deploys three real subagents through `dispatch_worker`: BUILDER, UI and QA. The orchestrator itself is a T0 model call, with a fallback to the unpinned T0 chain if a pane pin fails.
+- Each orchestrator column is split into four visible quadrants: ORCHESTRATOR, BUILDER, QA and UI. No tabs and no hidden pane.
+- Every quadrant label shows the model that produced it, for example ORCHESTRATOR · deepseek/deepseek-flash, BUILDER · qwen4-max, UI · deepseek-flash, QA · qwen4-max.
+- QA now inspects the real generated files after the UI worker runs. Its checks and fixes are written to `qa.json` and shown in the QA quadrant and the pane summary. QA no longer runs before the app exists.
+- Fixed a crash where a non-ASCII provider error killed the orchestrator process before the subagents ran. Subprocess output is decoded as UTF-8 and worker events are written even when a worker fails.
+- The agent log area is capped at 300 px; the remaining height goes to the live build previews.
+
 ## 2026-12-05, fit-to-screen window and redesigned app styles
 - The native window now sizes itself to the actual screen instead of forcing 1920x1080. The three log columns and three live previews all fit without clipping.
 - Rebuilt the three calculator concepts: soft/minimal glass card, phosphor terminal with scanlines and glow, and high-contrast kiosk. Type, spacing, contrast and button sizes were compacted to fit the preview.

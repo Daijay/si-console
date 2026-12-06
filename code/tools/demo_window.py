@@ -10,6 +10,7 @@ import json
 import subprocess
 import sys
 import tkinter as tk
+import tkinter.ttk as ttk
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageTk
@@ -42,6 +43,8 @@ KIND_COLOUR = {
     "done": GREEN, "error": RED, "warn": RED, "result": GREEN,
     "system": PURPLE, "prompt": PURPLE, "task": BLUE, "run": DIM,
     "out": DIM, "agent": BLUE,
+    "worker:BUILDER": BLUE, "worker:QA": RED, "worker:UI": PURPLE,
+    "orch": BLUE,
 }
 
 
@@ -62,13 +65,36 @@ class Column:
             font=("Consolas", 9), anchor="w", justify="left", padx=10,
         )
         self.detail.pack(fill="x")
-        self.text = tk.Text(
-            self.frame, bg=BG, fg=INK, insertbackground=GREEN,
-            font=("Consolas", 10), wrap="word", borderwidth=0,
-        )
-        self.text.pack(fill="both", expand=True, padx=6, pady=6)
-        for kind, colour in KIND_COLOUR.items():
-            self.text.tag_config(kind, foreground=colour)
+        # Four activities at once in quadrants: the orchestrator plus
+        # its three subagents. No tabs, nothing hidden.
+        grid = tk.Frame(self.frame, bg=BG)
+        grid.pack(fill="both", expand=True, padx=6, pady=6)
+        for i in range(2):
+            grid.rowconfigure(i, weight=1, uniform="quad")
+            grid.columnconfigure(i, weight=1, uniform="quad")
+        self.tabs = {}
+        self.tab_labels = {}
+        self.worker_models = {}
+        positions = {
+            "ORCHESTRATOR": (0, 0), "BUILDER": (0, 1),
+            "QA": (1, 0), "UI": (1, 1),
+        }
+        for name, (row, col) in positions.items():
+            cell = tk.Frame(grid, bg=PANEL)
+            cell.grid(row=row, column=col, sticky="nsew", padx=2, pady=2)
+            label = tk.Label(cell, text=name, fg=DIM, bg=PANEL,
+                             font=("Consolas", 7, "bold"), anchor="w")
+            label.pack(fill="x", padx=4)
+            text = tk.Text(
+                cell, bg=BG, fg=INK, insertbackground=GREEN,
+                font=("Consolas", 7), wrap="word", borderwidth=0, height=5,
+            )
+            text.pack(fill="both", expand=True)
+            for kind, colour in KIND_COLOUR.items():
+                text.tag_config(kind, foreground=colour)
+            self.tabs[name] = text
+            self.tab_labels[name] = label
+        self.text = self.tabs["ORCHESTRATOR"]
         tk.Button(
             self.frame, text=f"Open app {pane}", font=("Consolas", 9),
             command=self.open_app,
@@ -96,20 +122,39 @@ class Column:
         kind = entry.get("kind", "out")
         stamp = entry.get("t", "--:--:--")
         text = entry.get("text", "")
-        self.text.insert("end", f"{stamp}  {kind:<7} {text}\n", kind)
+        line = f"{stamp}  {kind:<14} {text}\n"
+        self.text.insert("end", line, kind)
         self.text.see("end")
+        model = entry.get("model", "")
+        if kind == "orch" and model:
+            self.tab_labels["ORCHESTRATOR"].configure(
+                text=f"ORCHESTRATOR · {model}", fg=BLUE
+            )
+        if kind.startswith("worker:"):
+            role = kind.split(":", 1)[1]
+            tab = self.tabs.get(role)
+            if tab is not None:
+                tab.insert("end", line, kind)
+                tab.see("end")
+            if model:
+                self.worker_models[role] = model
+                self.tab_labels[role].configure(
+                    text=f"{role} · {model}",
+                    fg=KIND_COLOUR.get(kind, DIM),
+                )
 
     def render(self, snap: dict) -> None:
         data = (snap.get("consoles") or {}).get(self.pane, {}) or {}
         app = (snap.get("apps") or {}).get(f"pane-{self.pane.lower()}", {}) or {}
         usage = app.get("usage") or {}
         theme = (app.get("theme") or {}).get("name", "waiting")
+        qa = app.get("qa") or {}
+        qa_text = "QA pass" if qa.get("pass") else ("QA findings" if qa else "QA pending")
         state = data.get("machine_state") or app.get("machine_state") or "IDLE"
         self.header.configure(text=f"PANE {self.pane} — {state}")
         self.detail.configure(
             text=f"{theme} · {usage.get('calls', 0)} calls · "
-                 f"${float(usage.get('cost_usd') or 0):.4f} · "
-                 f"{len(usage.get('models') or [])} models"
+                 f"${float(usage.get('cost_usd') or 0):.4f} · {qa_text}"
         )
 
 
@@ -164,7 +209,7 @@ class PreviewPanel:
                 subprocess.run(
                     [str(CHROME), "--headless=new", "--disable-gpu",
                      "--no-sandbox", "--hide-scrollbars",
-                     "--window-size=640,380",
+                     "--window-size=800,460",
                      f"--screenshot={self.shot}", index.as_uri()],
                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                     timeout=12,
@@ -173,7 +218,7 @@ class PreviewPanel:
                 self._placeholder("SCREENSHOT UNAVAILABLE")
                 return
             image = Image.open(self.shot).convert("RGB")
-            image.thumbnail((480, 300))
+            image.thumbnail((780, 450))
             self.photo = ImageTk.PhotoImage(image)
             self.label.configure(image=self.photo, text="")
         except Exception:
@@ -191,6 +236,22 @@ class DemoWindow:
         self.root.geometry(f"{width}x{height}+8+8")
         self.root.configure(bg=BG)
         self.default_prompt = demo_engine.DEFAULT_PROMPT
+
+        # Prompt bar is packed before the expanding body so it can never
+        # be pushed off the bottom of the screen.
+        bottom = tk.Frame(root, bg=PANEL, height=64)
+        bottom.pack(fill="x", side="bottom")
+        tk.Label(bottom, text="Insert prompt:", fg=DIM, bg=PANEL,
+                 font=("Consolas", 10, "bold")).pack(side="left", padx=(10, 4))
+        self.prompt = tk.Entry(bottom, bg=BG, fg=INK, insertbackground=GREEN,
+                               font=("Consolas", 12))
+        self.prompt.pack(fill="x", expand=True, side="left", padx=4, pady=12)
+        self.prompt.insert(0, self.default_prompt)
+        self.prompt.bind("<Return>", lambda _: self.new_demo())
+        self.prompt.focus_set()
+        tk.Button(bottom, text="New Demo ▶", bg="#2f7d5b", fg="white",
+                  font=("Consolas", 12, "bold"), command=self.new_demo).pack(
+                      side="right", padx=10, pady=12)
 
         top = tk.Frame(root, bg=PANEL, height=36)
         top.pack(fill="x", side="top")
@@ -214,22 +275,9 @@ class DemoWindow:
             preview = PreviewPanel(body, pane)
             preview.frame.grid(row=1, column=col, sticky="nsew", padx=4, pady=6)
             self.previews[pane] = preview
-        body.rowconfigure(0, weight=1)
+        body.rowconfigure(0, weight=0, minsize=300)
         body.rowconfigure(1, weight=1)
         self.root.after(1500, self._refresh_previews)
-
-        bottom = tk.Frame(root, bg=PANEL, height=64)
-        bottom.pack(fill="x", side="bottom")
-        self.prompt = tk.Entry(bottom, bg=BG, fg=INK, insertbackground=GREEN,
-                               font=("Consolas", 12))
-        self.prompt.pack(fill="x", expand=True, side="left", padx=10, pady=12)
-        self.prompt.insert(0, self.default_prompt)
-        self.prompt.bind("<Return>", lambda _: self.new_demo())
-        self.prompt.focus_set()
-        tk.Button(bottom, text="New Demo ▶", bg="#2f7d5b", fg="white",
-                  font=("Consolas", 12, "bold"), command=self.new_demo).pack(
-                      side="right", padx=10, pady=12)
-
         self.root.after(250, self.poll)
 
     def new_demo(self) -> None:
@@ -242,7 +290,11 @@ class DemoWindow:
                 )
             return
         for column in self.columns.values():
-            column.text.delete("1.0", "end")
+            for tab in column.tabs.values():
+                tab.delete("1.0", "end")
+            for name, label in column.tab_labels.items():
+                label.configure(text=name, fg=DIM)
+            column.worker_models.clear()
             column.last_seq = 0
         for preview in self.previews.values():
             preview.signature = ""
