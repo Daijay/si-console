@@ -97,6 +97,24 @@ def test_bringup_script_is_executable_bash():
     )
 
 
+def test_bringup_review_guards():
+    """Review fixes: OS version is detected and warned about, a
+    missing DISPLAY is a clear SKIP (not a misleading xrandr FAIL),
+    the SenseVoice comparison never claims PASS without a bench
+    run, a typed-y demo confirmation says it is not a physical
+    pin read, and a SKIPPED kill switch fails the parts step
+    instead of passing bring-up with an unread kill switch."""
+    text = _require_script(BRINGUP).read_text(encoding="utf-8")
+    assert "VERSION_CODENAME" in text
+    assert "no DISPLAY, WAYLAND_DISPLAY or XDG_SESSION_TYPE" in text
+    assert "no bench run yet" in text
+    assert "NOT by a physical pin read" in text
+    assert "KILL_SW.*SKIPPED" in text
+    assert "has_gpio_hw" in text
+    assert "do not demo without a readable kill switch" in text
+    assert "trap" in text and "Bring-up interrupted" in text
+
+
 def test_install_pi_script_is_executable_bash():
     _require_script(INSTALL)
     first = INSTALL.read_text(encoding="utf-8").splitlines()[0]

@@ -16,6 +16,24 @@
 # script.
 set -uo pipefail
 
+# Ctrl+C must end in a clear message, never a silent hang mid-step.
+trap 'echo "Bring-up interrupted. Nothing is half-enabled: re-run this script when ready." >&2; exit 130' INT TERM
+
+# OS version: Bookworm and Trixie behave differently (Chromium
+# package name, raspi-config Wayland choices). Warn loudly on
+# anything else; this script was written for Bookworm 64-bit.
+OS_CODENAME="$(grep -E '^VERSION_CODENAME=' /etc/os-release 2>/dev/null | cut -d= -f2- || true)"
+if [[ "$OS_CODENAME" != "bookworm" ]]; then
+  echo "WARN: this bring-up was written for Raspberry Pi OS Bookworm (64-bit); this machine reports OS '$OS_CODENAME' or none. Display and Chromium behaviour differ on Trixie, so check the display step by hand."
+fi
+# Disk: the STT model download needs 500 MB free. Check now, not
+# after the audio steps have already run.
+FREE_MB="$(df --output=avail -m /tmp 2>/dev/null | tail -1 | tr -d ' ' || echo 0)"
+if [[ "${FREE_MB:-0}" -lt 500 ]]; then
+  echo "FAIL disk: less than 500 MB free (${FREE_MB:-?} MB). Fix: free space or reflash a larger card, then re-run."
+  exit 1
+fi
+
 SKIP_GPIO=0
 SKIP_STT=0
 SKIP_SERVICES=0
@@ -93,12 +111,24 @@ say_power() {
 say_display() {
   if [[ "${XDG_SESSION_TYPE:-}" == "wayland" ]]; then
     if command -v raspi-config >/dev/null 2>&1; then
-      sudo raspi-config nonint do_wayland W1 || true
-      echo "Switched the Pi to X11. Reboot, then re-run this script."
+      # sudo -n first: if passwordless sudo is not set up, an
+      # unattended sudo would sit at a password prompt with no
+      # message. Fall back to an interactive sudo with a warning.
+      if sudo -n raspi-config nonint do_wayland W1 2>/dev/null; then
+        echo "Switched the Pi to X11. Reboot, then re-run this script."
+      else
+        echo "sudo needs your password for raspi-config; enter it when asked."
+        sudo raspi-config nonint do_wayland W1 || true
+        echo "Switched the Pi to X11 (or the switch failed, check it). Reboot, then re-run this script."
+      fi
     else
       echo "Wayland session, raspi-config not found: switch the Pi to X11 by hand."
     fi
     step_skip "display" "Wayland session: forced X11, reboot needed, re-run after reboot"
+    return
+  fi
+  if [[ -z "${DISPLAY:-}" && -z "${WAYLAND_DISPLAY:-}" && -z "${XDG_SESSION_TYPE:-}" ]]; then
+    step_skip "display" "no DISPLAY, WAYLAND_DISPLAY or XDG_SESSION_TYPE set: run this script from a terminal on the desktop, not over plain SSH, or set DISPLAY=:0; xrandr cannot see a display from here"
     return
   fi
   if command -v xrandr >/dev/null 2>&1; then
@@ -290,7 +320,10 @@ PYEOF
   if [[ "$COMPARE" == SKIP* ]]; then
     step_skip "stt-compare" "${COMPARE#SKIP }"
   elif [[ "$COMPARE" == READY* ]]; then
-    step_pass "stt-compare" "SenseVoice Small is importable with model files; bench it against base on the two clips and use whichever is faster with correct text (no bench run yet, compare by hand)"
+    # READY means importable with model files, not measured: a PASS
+    # here would claim a comparison that never ran. Report it as a
+    # skip with the bench instruction, never as a pass.
+    step_skip "stt-compare" "SenseVoice Small is importable with model files, but no bench run yet: transcribe the two clips with it by hand and compare text and time against base before choosing it"
   else
     step_skip "stt-compare" "comparison check failed: $COMPARE"
   fi
@@ -374,7 +407,7 @@ say_demo() {
     ANSWER=""
     read -r -t 120 -p "Type y after pressing GREEN: " ANSWER || true
     if [[ "${ANSWER,,}" == "y" || "${ANSWER,,}" == "yes" ]]; then
-      step_pass "demo-approval" "GREEN button press confirmed by the operator (operator-confirmed)"
+      step_pass "demo-approval" "GREEN button press confirmed by typed operator answer only, NOT by a physical pin read (no GPIO here); re-check with the physical button on the Pi"
     else
       step_fail "demo-approval" "no GREEN confirmation given" "press the physical GREEN button, then re-run"
     fi
@@ -388,6 +421,16 @@ say_parts() {
   if echo "$PARTS_OUT" | grep -q " FAIL "; then
     step_fail "parts" "one or more parts failed the self-test (see the table above)" \
       "fix each failed part with the Fix: shown on its table row, then re-run"
+  elif echo "$PARTS_OUT" | grep -q "KILL_SW.*SKIPPED" && has_gpio_hw; then
+    # Safety-critical exception to the SKIP rule, on a Pi only: a
+    # kill switch that was never read is not "armed", it is unknown,
+    # and a bring-up that passes with an unread kill switch would
+    # demo a console with no freeze. Other SKIPPED parts stay
+    # skips; kill does not. With no /dev/gpiochip (a laptop or VM)
+    # the kill pin cannot be read at all, so SKIP stays a skip
+    # there and the all-skipped run still exits zero.
+    step_fail "parts" "KILL_SW was SKIPPED, never read: the kill switch is unproven" \
+      "check the NC kill wiring with a meter, then re-run; do not demo without a readable kill switch"
   else
     step_pass "parts" "parts table printed, no failures (SKIPPED parts were not testable here)"
   fi
