@@ -122,7 +122,7 @@ def test_install_review_guards():
     assert "unknown flag" in text
     assert "VERSION_CODENAME" in text
     assert "chromium-browser" in text and "chromium" in text
-    assert "less than 500 MB free" in text
+    assert "less than 200 MB free" in text
     assert "trap" in text and "Interrupted" in text
     assert "apt update failed" in text
     assert "x11-xserver-utils" in text

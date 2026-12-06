@@ -16,24 +16,6 @@
 # script.
 set -uo pipefail
 
-# Ctrl+C must end in a clear message, never a silent hang mid-step.
-trap 'echo "Bring-up interrupted. Nothing is half-enabled: re-run this script when ready." >&2; exit 130' INT TERM
-
-# OS version: Bookworm and Trixie behave differently (Chromium
-# package name, raspi-config Wayland choices). Warn loudly on
-# anything else; this script was written for Bookworm 64-bit.
-OS_CODENAME="$(grep -E '^VERSION_CODENAME=' /etc/os-release 2>/dev/null | cut -d= -f2- || true)"
-if [[ "$OS_CODENAME" != "bookworm" ]]; then
-  echo "WARN: this bring-up was written for Raspberry Pi OS Bookworm (64-bit); this machine reports OS '$OS_CODENAME' or none. Display and Chromium behaviour differ on Trixie, so check the display step by hand."
-fi
-# Disk: the STT model download needs 500 MB free. Check now, not
-# after the audio steps have already run.
-FREE_MB="$(df --output=avail -m /tmp 2>/dev/null | tail -1 | tr -d ' ' || echo 0)"
-if [[ "${FREE_MB:-0}" -lt 500 ]]; then
-  echo "FAIL disk: less than 500 MB free (${FREE_MB:-?} MB). Fix: free space or reflash a larger card, then re-run."
-  exit 1
-fi
-
 SKIP_GPIO=0
 SKIP_STT=0
 SKIP_SERVICES=0
@@ -80,6 +62,35 @@ else
   PY="python3"
 fi
 export GPIOZERO_PIN_FACTORY=lgpio
+
+# Ctrl+C must end in a clear message, never a silent hang mid-step.
+trap 'echo "Bring-up interrupted. Nothing is half-enabled: re-run this script when ready." >&2; exit 130' INT TERM
+
+# OS version: Bookworm and Trixie behave differently (Chromium
+# package name, raspi-config Wayland choices). Warn loudly on
+# anything else; this script was written for Bookworm 64-bit.
+# --help already exited above, so this never blocks help.
+OS_CODENAME="$(grep -E '^VERSION_CODENAME=' /etc/os-release 2>/dev/null | cut -d= -f2- || true)"
+if [[ "$OS_CODENAME" != "bookworm" ]]; then
+  echo "WARN: this bring-up was written for Raspberry Pi OS Bookworm (64-bit); this machine reports OS '$OS_CODENAME' or none. Display and Chromium behaviour differ on Trixie, so check the display step by hand."
+fi
+# Disk: the STT model download needs 500 MB free on the card the
+# repo lives on. Check it only when the STT step will actually
+# run (--skip-stt or SI_NO_MIC=1 skips it), and measure the repo
+# disk, not /tmp: on this VM /tmp is a small tmpfs, and on the Pi
+# /tmp is not where the model or the vault live. Hard fail under
+# 200 MB, warn under 2 GB: the STT step itself refuses the
+# download under 500 MB free, and the parts step FAILs the card
+# under 1 GB, so this check must not be the one that flakes.
+if [[ $SKIP_STT == 0 && "${SI_NO_MIC:-0}" != "1" ]]; then
+  FREE_MB="$(df --output=avail -m "$CODE_DIR" 2>/dev/null | tail -1 | tr -d ' ' || echo 0)"
+  if [[ "${FREE_MB:-0}" -lt 200 ]]; then
+    echo "FAIL disk: less than 200 MB free on the repo disk (${FREE_MB:-?} MB). Fix: free space or reflash a larger card, then re-run."
+    exit 1
+  elif [[ "${FREE_MB:-0}" -lt 2048 ]]; then
+    echo "WARN disk: only ${FREE_MB} MB free on the repo disk. Free space before the demo; the STT model download needs 500 MB free."
+  fi
+fi
 
 FAIL_COUNT=0
 step_pass() { printf 'PASS %s: %s\n' "$1" "$2"; }
