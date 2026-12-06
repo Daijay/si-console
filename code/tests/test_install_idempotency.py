@@ -112,6 +112,23 @@ def test_systemd_units_rendered_not_copied_raw():
     assert "systemd/$unit.service" in text or "systemd/${unit}.service" in text
 
 
+def test_install_review_guards():
+    """Review fixes: unknown flags are rejected, the OS release is
+    detected and warned about, the Chromium package name differs by
+    release (chromium-browser on Bookworm, chromium on Trixie), a
+    nearly full card fails early, and Ctrl+C prints a plain
+    re-run message instead of dying silently mid-apt."""
+    text = _require_install()
+    assert "unknown flag" in text
+    assert "VERSION_CODENAME" in text
+    assert "chromium-browser" in text and "chromium" in text
+    assert "less than 500 MB free" in text
+    assert "trap" in text and "Interrupted" in text
+    assert "apt update failed" in text
+    assert "x11-xserver-utils" in text
+    assert "pipewire-alsa" in text
+
+
 # --- Live double-run in a sandbox ----------------------------------------
 
 

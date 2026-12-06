@@ -27,9 +27,12 @@ ENABLE=0
 KIOSK=0
 STT=0
 for arg in "$@"; do
-  [[ "$arg" == "--enable" ]] && ENABLE=1
-  [[ "$arg" == "--kiosk" ]] && KIOSK=1
-  [[ "$arg" == "--stt" ]] && STT=1
+  case "$arg" in
+    --enable) ENABLE=1 ;;
+    --kiosk) KIOSK=1 ;;
+    --stt) STT=1 ;;
+    *) echo "ERROR: unknown flag: $arg (want --enable, --kiosk or --stt)" >&2; exit 2 ;;
+  esac
 done
 
 CODE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -37,12 +40,58 @@ RUN_USER="$(id -un)"
 say() { printf '\n== %s\n' "$*"; }
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 
+# Ctrl+C mid-install used to leave the script dead with no message
+# and apt possibly locked. Say so plainly, then stop: re-running
+# this script is safe, it is idempotent.
+trap 'echo "Interrupted. Nothing is half-enabled: re-run this script when ready. If apt says its lock is held, wait a minute and re-run; do not delete the lock file by hand." >&2; exit 130' INT TERM
+
 [[ "$RUN_USER" != "root" ]] || die "run as your normal user, not root (sudo is used where needed)"
 [[ -d "$CODE_DIR/si_console" ]] || die "cannot find si_console/ under $CODE_DIR"
 
+# OS version: Bookworm and Trixie behave differently. Bookworm's
+# Chromium package is chromium-browser, Trixie's is chromium, and
+# raspi-config's Wayland choices differ (W2 Wayfire on Bookworm,
+# W3 labwc). Warn loudly on anything else; the rest of the script
+# was written and reviewed for Bookworm 64-bit.
+OS_CODENAME="$(grep -E '^VERSION_CODENAME=' /etc/os-release 2>/dev/null | cut -d= -f2- || true)"
+if [[ "$OS_CODENAME" != "bookworm" ]]; then
+  echo "WARN: this installer was written for Raspberry Pi OS Bookworm (64-bit); this Pi reports OS '$OS_CODENAME' or none. Chromium's package name and the Wayland/X11 defaults differ on Trixie, so check the install output and the kiosk units before trusting them."
+fi
+
+# Disk: the venv, the STT model (about 140 MB, refused under 500 MB
+# free) and the vault need room. Fail here with a plain message,
+# not halfway through pip with a disk-full error. Under 500 MB is
+# a hard fail; under 2 GB is a warning, because a nearly full card
+# will fail on the STT download next.
+FREE_MB="$(df --output=avail -m "$CODE_DIR" 2>/dev/null | tail -1 | tr -d ' ' || echo 0)"
+if [[ "${FREE_MB:-0}" -lt 500 ]]; then
+  die "less than 500 MB free on the card (${FREE_MB:-?} MB). Free space or reflash a larger card, then re-run."
+elif [[ "${FREE_MB:-0}" -lt 2048 ]]; then
+  echo "WARN: only ${FREE_MB} MB free on the card. Free space before the demo; the STT model download needs 500 MB free."
+fi
+
 say "System packages"
-sudo apt-get update -qq
-sudo apt-get install -y -qq python3-venv python3-pip python3-lgpio git-lfs alsa-utils curl chromium >/dev/null
+sudo apt-get update -qq \
+  || die "apt update failed: no internet or the wifi dropped. Check the network (ping -c 3 8.8.8.8), then re-run."
+sudo apt-get install -y -qq python3-venv python3-pip python3-lgpio git-lfs alsa-utils curl >/dev/null \
+  || die "apt install failed for the core packages. Check the network, then re-run."
+# Chromium's package name differs by release: chromium-browser on
+# Bookworm, chromium on Trixie. Try the Bookworm name first, then
+# the Trixie name; installing the wrong one is a hard failure under
+# set -e, so this is a guarded fallback, not a silent skip.
+if ! sudo apt-get install -y -qq chromium-browser >/dev/null 2>&1; then
+  sudo apt-get install -y -qq chromium >/dev/null 2>&1 \
+    || echo "WARN: neither chromium-browser nor chromium installed; the kiosk units cannot start until Chromium is installed (sudo apt install chromium-browser on Bookworm)"
+fi
+# Optional but needed by bringup.sh: xrandr (x11-xserver-utils),
+# wlr-randr (Wayland layout), pipewire-alsa (ALSA apps through
+# PipeWire instead of straight to HDMI card 0). Each is tried on
+# its own so one missing package cannot kill the whole install;
+# a missing one is a WARN here and a SKIP in bringup.sh.
+for pkg in x11-xserver-utils wlr-randr pipewire-alsa; do
+  sudo apt-get install -y -qq "$pkg" >/dev/null 2>&1 \
+    || echo "WARN: optional package $pkg did not install; bringup.sh will skip the check that needs it"
+done
 # alsa-utils provides arecord (PTT mic) and curl is what kiosk.sh
 # uses to wait for the bridge; chromium is the kiosk browser. None
 # of the three was installed before: a fresh Pi relied on the OS
