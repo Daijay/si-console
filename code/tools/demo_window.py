@@ -65,40 +65,56 @@ class Column:
             font=("Consolas", 9), anchor="w", justify="left", padx=10,
         )
         self.detail.pack(fill="x")
-        # Four activities at once in quadrants: the orchestrator plus
-        # its three subagents. No tabs, nothing hidden.
-        grid = tk.Frame(self.frame, bg=BG)
-        grid.pack(fill="both", expand=True, padx=6, pady=6)
-        for i in range(2):
-            grid.rowconfigure(i, weight=1, uniform="quad")
-            grid.columnconfigure(i, weight=1, uniform="quad")
+        # Dynamic quadrants: the orchestrator plus whichever subagents
+        # it actually deploys. Roles are free-form; a new quadrant is
+        # created when a worker first reports.
+        self.grid = tk.Frame(self.frame, bg=BG)
+        self.grid.pack(fill="both", expand=True, padx=6, pady=6)
         self.tabs = {}
         self.tab_labels = {}
         self.worker_models = {}
-        positions = {
-            "ORCHESTRATOR": (0, 0), "BUILDER": (0, 1),
-            "QA": (1, 0), "UI": (1, 1),
-        }
-        for name, (row, col) in positions.items():
-            cell = tk.Frame(grid, bg=PANEL)
-            cell.grid(row=row, column=col, sticky="nsew", padx=2, pady=2)
-            label = tk.Label(cell, text=name, fg=DIM, bg=PANEL,
-                             font=("Consolas", 7, "bold"), anchor="w")
-            label.pack(fill="x", padx=4)
-            text = tk.Text(
-                cell, bg=BG, fg=INK, insertbackground=GREEN,
-                font=("Consolas", 7), wrap="word", borderwidth=0, height=5,
-            )
-            text.pack(fill="both", expand=True)
-            for kind, colour in KIND_COLOUR.items():
-                text.tag_config(kind, foreground=colour)
-            self.tabs[name] = text
-            self.tab_labels[name] = label
+        self._add_quadrant("ORCHESTRATOR")
         self.text = self.tabs["ORCHESTRATOR"]
-        tk.Button(
+        self.open_button = tk.Button(
             self.frame, text=f"Open app {pane}", font=("Consolas", 9),
             command=self.open_app,
-        ).pack(anchor="w", padx=10, pady=6)
+        )
+        self.open_button.pack(anchor="w", padx=10, pady=6)
+
+    def _add_quadrant(self, name: str) -> None:
+        if name in self.tabs:
+            return
+        index = len(self.tabs)
+        row, col = divmod(index, 2)
+        self.grid.rowconfigure(row, weight=1, uniform="quad")
+        self.grid.columnconfigure(col, weight=1, uniform="quad")
+        cell = tk.Frame(self.grid, bg=PANEL)
+        cell.grid(row=row, column=col, sticky="nsew", padx=2, pady=2)
+        label = tk.Label(cell, text=name, fg=DIM, bg=PANEL,
+                         font=("Consolas", 7, "bold"), anchor="w")
+        label.pack(fill="x", padx=4)
+        text = tk.Text(
+            cell, bg=BG, fg=INK, insertbackground=GREEN,
+            font=("Consolas", 7), wrap="word", borderwidth=0, height=5,
+        )
+        text.pack(fill="both", expand=True)
+        for kind, colour in KIND_COLOUR.items():
+            text.tag_config(kind, foreground=colour)
+        text.tag_config(f"worker:{name}", foreground=BLUE)
+        self.tabs[name] = text
+        self.tab_labels[name] = label
+
+    def reset_logs(self) -> None:
+        self.grid.destroy()
+        self.grid = tk.Frame(self.frame, bg=BG)
+        self.grid.pack(fill="both", expand=True, padx=6, pady=6,
+                       before=self.open_button)
+        self.tabs = {}
+        self.tab_labels = {}
+        self.worker_models = {}
+        self._add_quadrant("ORCHESTRATOR")
+        self.text = self.tabs["ORCHESTRATOR"]
+        self.last_seq = 0
 
     def open_app(self) -> None:
         spec = d.PANES.get(self.pane)
@@ -132,6 +148,7 @@ class Column:
             )
         if kind.startswith("worker:"):
             role = kind.split(":", 1)[1]
+            self._add_quadrant(role)
             tab = self.tabs.get(role)
             if tab is not None:
                 tab.insert("end", line, kind)
@@ -140,7 +157,7 @@ class Column:
                 self.worker_models[role] = model
                 self.tab_labels[role].configure(
                     text=f"{role} · {model}",
-                    fg=KIND_COLOUR.get(kind, DIM),
+                    fg=KIND_COLOUR.get(kind, BLUE),
                 )
 
     def render(self, snap: dict) -> None:
@@ -290,12 +307,7 @@ class DemoWindow:
                 )
             return
         for column in self.columns.values():
-            for tab in column.tabs.values():
-                tab.delete("1.0", "end")
-            for name, label in column.tab_labels.items():
-                label.configure(text=name, fg=DIM)
-            column.worker_models.clear()
-            column.last_seq = 0
+            column.reset_logs()
         for preview in self.previews.values():
             preview.signature = ""
 

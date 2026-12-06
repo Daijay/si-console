@@ -80,7 +80,7 @@ def _stream_events() -> None:
                 agent = event.get("agent", "")
                 detail = event.get("detail", "")
                 model = detail.split()[0] if detail else ""
-                if agent in ("BUILDER", "QA", "UI"):
+                if agent not in ("COORD", "GUARD", "EXEC", "APP"):
                     kind = f"worker:{agent}"
                 elif agent == "COORD" and "model" in event.get("label", "").lower():
                     kind = "orch"
@@ -164,7 +164,7 @@ def snapshot(since: int = 0) -> dict:
             if (root / "qa.json").is_file() else {},
             "worker_models": {
                 e.get("agent"): e.get("detail", "").split()[0]
-                for e in events if e.get("agent") in ("BUILDER", "QA", "UI")
+                for e in events if e.get("agent") not in ("COORD", "GUARD", "EXEC", "APP")
                 and e.get("detail")
             },
             # Explicit machine state, as UI_SPEC.md requires.
@@ -236,56 +236,84 @@ def _run_pane(pane: str, spec: dict, prompt: str, cap: float) -> dict | None:
     demo_events.append(pane, "COORD", "waiting", "Task queued", task_id)
     log(pane, "task", f"queued {task_id} · {spec['style']}")
 
-    # The orchestrator's job is to deploy subagents. This script makes
-    # three real dispatch_worker calls (builder, QA, UI) through the
-    # router, then applies the UI worker's theme with write_demo_app.
+    # The orchestrator decides the subagents: how many, which roles,
+    # what each does, and whether each runs before or after the app is
+    # built. The router decides each worker's tier from its prompt.
     snippet = r'''
 import sys, json, re, time
 from pathlib import Path
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-from si_console import config, tool_runtime, router, models, demo_events
+from si_console import config, tool_runtime, models, demo_events
 task_id, prompt, style = sys.argv[1], sys.argv[2], sys.argv[3]
 pane = config.COORDINATOR_PANE
 app_id = "pane-" + pane.lower()
 outputs = {}
 
-try:
+def call_orchestrator(message):
     try:
-        orch = models.complete(
-            config.T0,
-            "Plan three subagents for this demo: builder, UI, QA. Return one short line naming each.",
-            system="You are the orchestrator. Deploy subagents; do not build the app yourself.",
-            pane=pane,
-        )
+        return models.complete(config.T0, message, system="You are the orchestrator. Deploy subagents at will; do not build the app yourself. Return JSON only.", pane=pane)
     except Exception:
-        orch = models.complete(
-            config.T0,
-            "Plan three subagents for this demo: builder, UI, QA. Return one short line naming each.",
-            system="You are the orchestrator. Deploy subagents; do not build the app yourself.",
-            pane=None,
-        )
+        return models.complete(config.T0, message, system="You are the orchestrator. Deploy subagents at will; do not build the app yourself. Return JSON only.", pane=None)
+
+try:
+    orch = call_orchestrator(
+        "Decide the subagents for this task. Return JSON only: "
+        "{\"workers\":[{\"role\":\"...\",\"prompt\":\"...\",\"when\":\"before_app|after_app\"}]}. "
+        "Deploy as many or as few as needed, in any order. Roles are free-form. "
+        "Task: " + prompt + " Visual direction: " + style
+    )
     print("ORCH|%s|%s|%s" % (orch.provider, orch.model, orch.text[:160].replace("\n", " ")))
+    plan_text = orch.text
 except Exception as exc:
     print("ORCH|none|none|%s" % str(exc).replace("\n", " ")[:160])
+    plan_text = ""
 
-def run_worker(role, skill, text):
-    args = {"agent": router.SKILL_TIERS.get(skill, "t2"), "prompt": text, "skill": skill, "task_id": task_id, "role": role}
+plan = {"workers": []}
+match = re.search(r"\{.*\}", plan_text, re.S)
+if match:
+    try:
+        parsed = json.loads(match.group(0))
+        if isinstance(parsed, dict) and isinstance(parsed.get("workers"), list):
+            plan = parsed
+    except Exception:
+        pass
+workers = [w for w in plan.get("workers", []) if isinstance(w, dict) and w.get("prompt")]
+before = [w for w in workers if w.get("when", "before_app") != "after_app"]
+after = [w for w in workers if w.get("when") == "after_app"]
+
+def run_worker(worker):
+    role = str(worker.get("role", "WORKER"))[:24]
+    text = str(worker.get("prompt", ""))
+    args = {"agent": "", "prompt": text, "skill": "", "task_id": task_id, "role": role}
     try:
         result = tool_runtime.dispatch_worker(args)
     except Exception as exc:
         print("WORKER|%s|error|none|none|%s" % (role, str(exc)[:200]))
         demo_events.append(config.COORDINATOR_PANE, role, "error", f"Worker {role}", str(exc)[:80])
-        return ""
+        return {"role": role, "status": "error", "model": "", "text": str(exc)[:200]}
     out = str(result.get("text", ""))
-    outputs[role] = out
-    print("WORKER|%s|%s|%s|%s|%s" % (role, result.get("status", ""), result.get("tier", ""), result.get("model", ""), out[:300].replace("\n", " ")))
-    return out
+    record = {"role": role, "status": result.get("status", ""), "tier": result.get("tier", ""),
+              "model": result.get("model", ""), "text": out}
+    outputs[role] = record
+    print("WORKER|%s|%s|%s|%s|%s" % (role, record["status"], record["tier"], record["model"], out[:300].replace("\n", " ")))
+    return record
 
-run_worker("BUILDER", "code", "Return compact JSON only: {\"operations\":[\"+\",\"-\",\"*\",\"/\"],\"clear\":true}. Build the calculator functions for: " + prompt)
-ui_out = run_worker("UI", "slides", "Return compact JSON only: {\"name\",\"background\",\"color\",\"accent\",\"font\",\"radius\",\"scale\"}. Choose a " + style + " visual style for: " + prompt)
+for worker in before:
+    run_worker(worker)
 
+# The orchestrator chooses the final theme from the worker results.
+try:
+    theme_reply = call_orchestrator(
+        "Choose the final calculator theme from these worker results. Return JSON only: "
+        "{\"name\",\"background\",\"color\",\"accent\",\"font\",\"radius\",\"scale\"}. "
+        "Visual direction: " + style + ". Worker results: " + json.dumps(outputs)[:2500]
+    )
+    print("ORCH|%s|%s|%s" % (theme_reply.provider, theme_reply.model, theme_reply.text[:120].replace("\n", " ")))
+    theme_text = theme_reply.text
+except Exception as exc:
+    theme_text = ""
 theme = None
-match = re.search(r"\{.*\}", ui_out, re.S)
+match = re.search(r"\{.*\}", theme_text, re.S)
 if match:
     try:
         theme = json.loads(match.group(0))
@@ -295,7 +323,6 @@ if not theme:
     theme = {"name": "Fallback", "background": "#f4f6f8", "color": "#15151c", "accent": "#5b6cff", "font": "system-ui, sans-serif", "radius": 18, "scale": 105}
 write_result = tool_runtime.write_demo_app({"app_id": app_id, "theme": theme})
 
-# Let the live compiler build the app, then QA the real files.
 app_dir = Path(config.DEMO_APP_DIR) / app_id
 for _ in range(24):
     if (app_dir / "index.html").is_file() and (app_dir / "app.js").is_file():
@@ -303,21 +330,24 @@ for _ in range(24):
     time.sleep(0.25)
 index = (app_dir / "index.html").read_text(encoding="utf-8") if (app_dir / "index.html").is_file() else ""
 script = (app_dir / "app.js").read_text(encoding="utf-8") if (app_dir / "app.js").is_file() else ""
-summary = "buttons=%d display=%s usage=%s zero_guard=%s" % (
+app_summary = "buttons=%d display=%s usage=%s zero_guard=%s" % (
     index.count("data-key"), "id=\"display\"" in index, "demo-usage" in index, "ERR" in script
 )
-qa_out = run_worker("QA", "debug", "QA this real calculator: " + summary + ". Return compact JSON only: {\"pass\":true/false,\"checks\":[{\"name\",\"ok\"}],\"fixes\":[\"...\"]}. Report actual defects, not a template. User goal: " + prompt)
-qa_out = qa_out.replace("```json", "").replace("```", "")
-qa_match = re.search(r"\{.*\}", qa_out, re.S)
-qa = {"pass": False, "checks": [], "fixes": ["QA returned no valid JSON"]}
+for worker in after:
+    worker = dict(worker)
+    worker["prompt"] = str(worker.get("prompt", "")) + " App files: " + app_summary
+    run_worker(worker)
+
+app_dir.joinpath("workers.json").write_text(json.dumps(outputs, indent=2, ensure_ascii=False), encoding="utf-8")
+qa_role = next((r for r in outputs if "QA" in r.upper() or "REVIEW" in r.upper()), None)
+qa = outputs.get(qa_role, {}).get("text", "") if qa_role else ""
+qa = qa.replace("```json", "").replace("```", "")
+qa_match = re.search(r"\{.*\}", qa, re.S)
 if qa_match:
     try:
-        parsed = json.loads(qa_match.group(0))
-        if isinstance(parsed, dict):
-            qa = parsed
+        app_dir.joinpath("qa.json").write_text(json.dumps(json.loads(qa_match.group(0)), indent=2, ensure_ascii=False), encoding="utf-8")
     except Exception:
         pass
-(app_dir / "qa.json").write_text(json.dumps(qa, indent=2, ensure_ascii=False), encoding="utf-8")
 print("RESULT", "done" if write_result.get("status") == "themed" else "failed", "1")
 '''
     stop_watch = threading.Event()

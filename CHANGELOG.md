@@ -2,6 +2,13 @@
 
 Dated log of decisions and revisions. Newest first.
 
+## 2026-12-06, orchestrator decides its own subagents
+- Removed the hardcoded BUILDER/UI/QA sequence. The orchestrator now returns a plan of arbitrary workers: role, prompt and whether each runs before or after the app is built. It can deploy more, fewer or different agents.
+- Worker tiers are no longer chosen by a fixed skill mapping. Each worker prompt goes through the router with no skill vote, so the rules and decision model choose the tier. Quadrant labels show the model that actually ran.
+- Quadrants are dynamic: the orchestrator quadrant is always present and a new quadrant is created for each worker role it deploys. Roles such as "Frontend Architect", "UI/UX Designer" and "QA & Accessibility Reviewer" appear as separate quadrants.
+- QA is no longer forced to run after the app. The orchestrator chooses `before_app` or `after_app`; after-app workers receive the real file summary.
+- QA output is captured from any role containing QA or Review and written to `qa.json`, so the pane summary reports real QA findings instead of "pending".
+
 ## 2026-12-06, subagent quadrants, model labels and QA
 - Each orchestrator now deploys three real subagents through `dispatch_worker`: BUILDER, UI and QA. The orchestrator itself is a T0 model call, with a fallback to the unpinned T0 chain if a pane pin fails.
 - Each orchestrator column is split into four visible quadrants: ORCHESTRATOR, BUILDER, QA and UI. No tabs and no hidden pane.
