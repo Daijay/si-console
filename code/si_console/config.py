@@ -185,11 +185,18 @@ VOICE_ENABLED = os.getenv("SI_VOICE_ENABLED", "").strip().lower() in (
 )
 
 # LED low-side driver. The original build used a ULN2003AN Darlington
-# array; the trimmed build uses six logic-level N-channel MOSFETs
+# array; the trimmed build used six logic-level N-channel MOSFETs
 # (IRLZ44N). Both are driven the same way: GPIO HIGH turns the LED on.
-# The value is documentation and a smoke-check label only. No GPIO
-# logic branches on it: polarity is identical.
+# LED_DRIVER is only a smoke-check label; polarity is identical.
 LED_DRIVER = os.getenv("SI_LED_DRIVER", "mosfet").strip().lower()
+
+# LEDs are optional hardware. The current build has no LEDs fitted, so
+# the bridge must not claim to drive them. Set SI_LEDS_ENABLED=1 when
+# the LEDs and their driver are fitted later; the pin map below then
+# applies unchanged. With LEDs off, state is shown on the screens only.
+LEDS_ENABLED = os.getenv("SI_LEDS_ENABLED", "").strip().lower() in (
+    "1", "true", "yes"
+)
 
 # --- Push to talk (STT) ---------------------------------------------------
 # Hold-to-record on the PTT button. faster-whisper is the default

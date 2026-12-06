@@ -161,6 +161,8 @@ LED current, all 6 LEDs on: about 63 to 83 mA total, estimated. Heat about 0.07W
 
 ### 3.3 LED behaviour
 
+2026-12-06: the LEDs and their driver were not supplied, so **no LEDs are fitted** in the current build. The patterns below apply when LEDs are fitted later (`SI_LEDS_ENABLED=1`). Until then, the LED GPIO pins are unconnected and all state — approval, working, queued, blocked, done and kill/frozen — is shown on the screens and in `state.json` (the source of truth). The green approve button, red reject button and latching kill switch are unchanged. The screen-only kill state is already covered in the table below.
+
 | State | Pattern |
 |---|---|
 | No task | Off |

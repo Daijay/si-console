@@ -2,6 +2,15 @@
 
 Prices in USD, to match the Fallen submission. Shipping is not included, except on the Custom PCB line. `BOM.csv` is the original funding BOM and is kept unchanged as the record.
 
+## 2026-12-06 LEDs not fitted — LED driver dropped
+
+The LEDs and their driver did not arrive. They are optional hardware, so they were dropped from the build rather than substituted at the last minute:
+
+- **No LED driver and no LEDs.** The six IRLZ44N MOSFETs (and the ULN2003AN before them) only existed to light the status and button LEDs. With no LEDs, there is nothing to drive, so both are removed. The LED GPIO pins are left unconnected.
+- **Buttons, kill switch and screens are unchanged.** The green approve and red reject buttons, the latching kill switch and the HDMI screens still carry the full gate. Approval, working, blocked, done and kill/frozen are shown on screen; `state.json` remains the source of truth. `SI_Console_Detailed.md` already covers a screen-only kill state.
+- **Software adapts with `SI_LEDS_ENABLED=0`** (the default). The GPIO layer does not build LED objects or run the LED render thread. Set `SI_LEDS_ENABLED=1` only if the LEDs and driver are fitted later; the pin map in `docs/GPIO_PIN_MAP.md` then applies unchanged. No other flag changes.
+- The trimmed BOM rows for the driver, LEDs and LED resistors are marked `0 / NOT FITTED` in `BOM_MINIMAL.csv`.
+
 ## 2026-12-03 pivot away from PiShop
 
 The PiShop order arrives Dec 9, the travel day, so it cannot be used. `BOM_MINIMAL.csv` now sources the core from Amazon.ca instead:

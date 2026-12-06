@@ -2,6 +2,12 @@
 
 Dated log of decisions and revisions. Newest first.
 
+## 2026-12-06, LEDs not fitted — LED driver dropped
+- The LEDs and their driver were not supplied. They are optional, so they were dropped rather than substituted at the last minute. The six IRLZ44N MOSFETs (and the ULN2003AN before them) only existed to light the LEDs; with no LEDs there is nothing to drive. LED GPIO pins are left unconnected.
+- Added `SI_LEDS_ENABLED` (default 0). With LEDs off, the GPIO layer does not build LED objects or run the LED render thread; `render_leds` is a no-op. Buttons, kill watchdog and screens are unchanged. Set `SI_LEDS_ENABLED=1` if LEDs are fitted later, with the existing pin map and no other code change.
+- State — approval, working, queued, blocked, done and kill/frozen — is shown on the screens and in `state.json` (the source of truth). Green approve, red reject and the latching kill switch still carry the full gate.
+- Updated `BOM_MINIMAL.csv` (driver, LEDs and LED resistors marked `0 / NOT FITTED`), `bom/BOM_NOTES.md`, `docs/GPIO_PIN_MAP.md` and `docs/SI_Console_Detailed.md`. Added smoke tests for the LEDs-on and LEDs-off startup paths.
+
 ## 2026-12-06, orchestrator decides its own subagents
 - Removed the hardcoded BUILDER/UI/QA sequence. The orchestrator now returns a plan of arbitrary workers: role, prompt and whether each runs before or after the app is built. It can deploy more, fewer or different agents.
 - Worker tiers are no longer chosen by a fixed skill mapping. Each worker prompt goes through the router with no skill vote, so the rules and decision model choose the tier. Quadrant labels show the model that actually ran.

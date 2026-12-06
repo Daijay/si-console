@@ -198,10 +198,12 @@ class GPIOLayer:
         self._stop = threading.Event()
 
     def start(self) -> None:
-        self._build_leds()
+        if config.LEDS_ENABLED:
+            self._build_leds()
         self._bind_buttons()
         self._start_thread("gpio-kill", self._kill_loop)
-        self._start_thread("gpio-leds", self._render_loop)
+        if config.LEDS_ENABLED:
+            self._start_thread("gpio-leds", self._render_loop)
 
     def stop(self) -> None:
         self._stop.set()
@@ -404,7 +406,10 @@ class GPIOLayer:
 
     def render_leds(self, state: dict | None = None, now: float | None = None) -> None:
         """Light LEDs from state.json. Kill pattern overrides all:
-        status LEDs off, and the button LEDs show the frozen state."""
+        status LEDs off, and the button LEDs show the frozen state.
+        With LEDs disabled and none built, this is a no-op."""
+        if not config.LEDS_ENABLED and not self._leds:
+            return
         state = state if state is not None else self.store.read()
         frozen = bool(state.get("kill_active") or state.get("resume_required"))
         wanted: dict[str, bool] = {name: False for name in {**STATUS_LEDS, **BUTTON_LEDS}}

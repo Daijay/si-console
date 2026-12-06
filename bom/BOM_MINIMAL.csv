@@ -9,10 +9,9 @@ Status screen,Waveshare 7inch HDMI LCD (H) 1024x600 IPS B077PLVZCX,1,Amazon.ca,R
 Green button,uxcell 30mm momentary NO arcade button no light B07XYRD4LZ,1,Amazon.ca,Approve. 30mm mounting hole.
 Red button,uxcell 30mm momentary NO arcade button B07YJYDPZQ variant in red,1,Amazon.ca,Reject. Buy the red colour variant.
 Kill switch,DKARDU 22mm red mushroom latching 1NC B0C6QN7DL9,1,Amazon.ca,Must be latching and normally closed. Use the NC contacts.
-LED driver,IRLZ44N logic level N-channel MOSFET TO-220 10pcs B0D3Q24JH6,6,Amazon.ca,One per LED. Replaces the ULN2003AN. GPIO HIGH turns the LED on.
-Status LEDs,green white blue yellow 5mm,4,included in LED kit,COORD green AGENT 1 white AGENT 2 blue GUARD yellow.
-Button LEDs,green and red built into the buttons or separate 5mm,2,included in LED kit,Glow comes from GPIO20 and GPIO21. No extra resistor on built in LEDs.
-Resistors,150 ohm 100 ohm 220 ohm 1/4W,1 kit,Amazon.ca,150 green 100 white and blue 220 yellow.
+LED driver,IRLZ44N MOSFET or ULN2003AN,0,NOT FITTED,LEDs were not supplied. No driver needed. Re-add with SI_LEDS_ENABLED=1 if LEDs are fitted later.
+Status and button LEDs,green white blue yellow and button LEDs,0,NOT FITTED,No LEDs fitted. State is shown on the screens. LED GPIO pins left unconnected.
+LED resistors,150 ohm 100 ohm 220 ohm 1/4W,0,NOT FITTED,Only needed for LEDs. Omitted with the LEDs.
 Breadboard,MB-102 830 point,1,Amazon.ca,Prototype before soldering.
 Jumper wires,ELEGOO Dupont M-F M-M F-F,1,Amazon.ca,Wiring. Also replaces screw terminals on the breadboard.
 Perfboard,ELEGOO double sided prototype kit,1,Amazon.ca,Optional final board. Replaces the custom PCB.

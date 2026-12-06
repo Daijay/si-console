@@ -1,6 +1,7 @@
 # Trimmed booth build. No voice, no PTT, no language toggle, no custom
-# board: the software must start and run the demo with only green, red,
-# kill and the MOSFET LED driver. No Pi, no key, no network.
+# board and no LEDs: the software must start with only green, red and
+# kill wired. State is shown on the screens, not on LED pins.
+# No Pi, no key, no network.
 """Minimal-build config, GPIO binding and smoke tests."""
 
 import io
@@ -34,6 +35,37 @@ def test_optional_hardware_is_off_by_default():
     assert config.PTT_ENABLED is False
     assert config.LANG_TOGGLE_ENABLED is False
     assert config.VOICE_ENABLED is False
+    assert config.LEDS_ENABLED is False
+
+
+def test_start_skips_leds_when_disabled(monkeypatch):
+    # No LEDs are fitted: start must not build LED objects or run the
+    # render thread. Buttons and the kill watchdog still come up.
+    monkeypatch.setattr(config, "LEDS_ENABLED", False)
+    layer = gpio_layer.GPIOLayer(gpio_layer.FakeGPIO())
+    built, threads = [], []
+    monkeypatch.setattr(layer, "_build_leds", lambda: built.append("leds"))
+    monkeypatch.setattr(layer, "_bind_buttons", lambda: built.append("buttons"))
+    monkeypatch.setattr(layer, "_start_thread", lambda name, target: threads.append(name))
+    layer.start()
+    assert built == ["buttons"]
+    assert threads == ["gpio-kill"]
+    layer.render_leds({"current_agent": "signal", "current_status": "working"})
+    assert layer._leds == {}
+
+
+def test_start_builds_leds_when_enabled(monkeypatch):
+    # Wiring the LEDs back in must restore the original behaviour:
+    # build the LED objects and run the render thread.
+    monkeypatch.setattr(config, "LEDS_ENABLED", True)
+    layer = gpio_layer.GPIOLayer(gpio_layer.FakeGPIO())
+    built, threads = [], []
+    monkeypatch.setattr(layer, "_build_leds", lambda: built.append("leds"))
+    monkeypatch.setattr(layer, "_bind_buttons", lambda: built.append("buttons"))
+    monkeypatch.setattr(layer, "_start_thread", lambda name, target: threads.append(name))
+    layer.start()
+    assert built == ["leds", "buttons"]
+    assert threads == ["gpio-kill", "gpio-leds"]
 
 
 def test_only_required_buttons_are_bound(env):

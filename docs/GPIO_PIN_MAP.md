@@ -4,7 +4,9 @@ The written GPIO map for SI Console. `code/si_console/gpio_map.py` is the source
 
 ## Status LEDs and button LEDs (ULN2003 or six IRLZ44N MOSFETs)
 
-2026-12-02: the trimmed booth build uses six IRLZ44N logic-level N-channel MOSFETs, one per LED, instead of a ULN2003AN. Both switch the low side of the LED and GPIO HIGH still turns it on, so no pin or software change is needed. MOSFET gate to GPIO through a small resistor, source to GND, drain to LED cathode. Keep the existing LED resistors.
+2026-12-06: the LEDs and their driver were not supplied. **No LEDs are fitted** in the current build, so the LED GPIO pins below are left unconnected. State is shown on the screens and in `state.json`. The GPIO layer skips LED setup and rendering while `SI_LEDS_ENABLED=0` (the default). The pin map is kept as the record for when LEDs are fitted later: set `SI_LEDS_ENABLED=1` and wire as below, with no software change.
+
+2026-12-02: the trimmed booth build planned six IRLZ44N logic-level N-channel MOSFETs, one per LED, instead of a ULN2003AN. Both switch the low side of the LED and GPIO HIGH still turns it on, so no pin or software change is needed. MOSFET gate to GPIO through a small resistor, source to GND, drain to LED cathode. Keep the existing LED resistors.
 
 | LED | Colour | GPIO | Physical pin | ULN2003 input | ULN2003 output | Resistor |
 | --- | --- | --- | --- | --- | --- | --- |
