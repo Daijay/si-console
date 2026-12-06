@@ -239,6 +239,12 @@ def wiring_hints(observations: dict) -> list[str]:
         readings = list(readings)
         if not readings:
             continue
+        # LANG_SW is a toggle switch, not a momentary button: closed
+        # (pressed, ZH) all the time is a normal position, and open
+        # (released, EN) all the time is the other normal position.
+        # Neither is a wiring fault, so it gets no hint either way.
+        if pin == LANG_TOGGLE:
+            continue
         if all(readings):
             hints.append(
                 f"{_pin_name(pin)} reads pressed all the time: check for "
@@ -346,7 +352,25 @@ def self_test(backend=None, probes: dict | None = None,
     for part in PARTS:
         part_id, kind = part["id"], part["kind"]
         pin = part.get("pin")
-        if kind == "button" and part_id != "KILL_SW":
+        if part_id == "LANG_SW":
+            # Toggle switch, not a momentary button: it stays closed
+            # (ZH) or open (EN) for as long as it is left there, so
+            # "pressed all the time" and "never pressed" are both
+            # normal positions, never a fault. Report the position.
+            readings = samples.get(pin)
+            if readings is None:
+                results.append(_skipped(
+                    part_id,
+                    "no language toggle reading (flip the toggle during a bench check)"))
+            elif any(readings):
+                results.append(_result(
+                    part_id, "PASS",
+                    "LANG_SW readable: closed, language ZH"))
+            else:
+                results.append(_result(
+                    part_id, "PASS",
+                    "LANG_SW readable: open, language EN"))
+        elif kind == "button" and part_id != "KILL_SW":
             readings = samples.get(pin)
             if readings is None:
                 results.append(_skipped(

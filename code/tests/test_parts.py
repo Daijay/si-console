@@ -216,6 +216,35 @@ def test_kill_armed_passes():
     assert by_id(results)["KILL_SW"]["status"] == "PASS"
 
 
+def test_fake_gpio_no_kill_counts_as_frozen():
+    """Review fix: FakeGPIO must fail closed like RealGPIO. A fake
+    that reported 'not frozen' for a missing kill switch would mask
+    the fault the safety logic must catch."""
+    assert FakeGPIO().is_frozen() is True
+
+
+def test_lang_toggle_closed_is_not_a_fault():
+    """Review fix: LANG_SW is a toggle, not a momentary button.
+    Closed all the time is ZH, open all the time is EN; neither
+    is a wiring fault, and neither may raise a hint."""
+    from si_console.gpio_map import LANG_TOGGLE
+
+    results = parts.self_test(
+        probes={"button_samples": {LANG_TOGGLE: [True, True, True]}})
+    assert by_id(results)["LANG_SW"]["status"] == "PASS"
+    assert "ZH" in by_id(results)["LANG_SW"]["reason"]
+    results = parts.self_test(
+        probes={"button_samples": {LANG_TOGGLE: [False, False, False]}})
+    assert by_id(results)["LANG_SW"]["status"] == "PASS"
+    assert "EN" in by_id(results)["LANG_SW"]["reason"]
+    hints = parts.wiring_hints(
+        {"button_samples": {LANG_TOGGLE: [True, True, True]}})
+    assert hints == []
+    hints = parts.wiring_hints(
+        {"button_samples": {LANG_TOGGLE: [False, False, False]}})
+    assert hints == []
+
+
 def test_failure_log_writes_json_lines(tmp_path):
     log = tmp_path / "part_failures.log"
     parts.log_part_failure("GREEN_BTN", "GREEN_BTN (GPIO17) never read LOW "

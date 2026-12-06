@@ -87,7 +87,13 @@ class FakeGPIO:
         self._kill = button
 
     def is_frozen(self) -> bool:
-        return bool(self._kill and not self._kill.is_pressed)
+        # Fail closed, like RealGPIO: no kill button registered
+        # counts as frozen. A fake that reported "not frozen" for a
+        # missing kill switch would mask exactly the fault the
+        # safety logic must catch.
+        if self._kill is None:
+            return True
+        return bool(not self._kill.is_pressed)
 
     def set_lang(self, lang: str) -> None:
         pass
