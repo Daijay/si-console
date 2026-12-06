@@ -6,9 +6,11 @@ should see, and what to do if it fails. Nothing in this file has run
 on a real Pi yet. Steps marked UNVERIFIED have no verified result on
 real hardware; treat them as checks to run, not as facts.
 
-Branch: `feat/dec9-readiness`, commit `3d689a2`. Pin numbers in this
+Branch: `feat/assembly-bringup`, commit `065539b`. Pin numbers in this
 file are quoted from `code/si_console/gpio_map.py`, the single source
-of truth. Do not rewire from memory.
+of truth. Do not rewire from memory. Do not check out
+`feat/dec9-readiness` for this runbook: that branch has no
+`bringup.sh`, no `parts.py`, and no fault locator.
 
 Conventions: `code/` is the repo's `code/` folder on the Pi.
 `SI_GPIO_ENABLED=1` in `code/.env`. Every check that touches pins
@@ -33,14 +35,14 @@ runs with the bridge stopped, so nothing else owns the pins.
 ### 0.2 Clone the repo and copy .env
 
 - What to do: on the Pi, clone the repo and check out
-  `feat/dec9-readiness` at `3d689a2` (`git log --oneline -1` must
+  `feat/assembly-bringup` at `065539b` (`git log --oneline -1` must
   show it). Copy `.env` from the laptop to `code/.env`
   (`scp <laptop>/code/.env <user>@<pi>:<code>/.env`), then
   `chmod 600 code/.env`. Fill in DeepSeek, GLM, Bailian and Bocha
   keys if you have them; no key, no model, the console still boots
   and the sim still runs.
-- Expected output: `git log --oneline -1` shows `3d689a2 Loop 4
-  cleanup`. `ls -l code/.env` shows `-rw-------`.
+- Expected output: `git log --oneline -1` shows `065539b Loop 2:
+  degraded modes surface in the UI snapshot`. `ls -l code/.env` shows `-rw-------`.
 - If this fails, do this: if the clone fails, check the Pi has
   network (`ping -c 3 8.8.8.8`) and try again. If `.env` is missing
   keys, continue anyway; the installer and the minimal smoke check
@@ -134,8 +136,10 @@ runs with the bridge stopped, so nothing else owns the pins.
 ### 2.3 Confirm the layout
 
 - What to do: on X11 run `xrandr`; on Wayland run `wlr-randr`.
-  Confirm the mini is 1024x600 at 0,0 and the monitor is at
-  1024,0. On Wayland the layout command is
+  Run these from a terminal on the desktop, not over plain SSH:
+  over SSH with no DISPLAY set, `xrandr` prints "Can't open
+  display" and proves nothing. Confirm the mini is 1024x600 at
+  0,0 and the monitor is at 1024,0. On Wayland the layout command is
   `wlr-randr --output HDMI-A-1 --mode 1024x600@60 --pos 0,0`.
   Do not use old `hdmi_group` / `hdmi_mode` / `hdmi_cvt` in
   config.txt; on Bookworm KMS they do not work. If the panel needs
@@ -174,7 +178,14 @@ the 5V rail comes from Pi pins 2 and 4.
 - What to do: wire green to GPIO17, red to GPIO27, kill to
   GPIO22. The kill switch must use its NC (normally closed)
   contacts and must latch. PTT (GPIO23) and the language toggle
-  (GPIO24) are NOT wired in the trimmed build; leave them out.
+  (GPIO24) are OPTIONAL in the trimmed build: they are wired only
+  when `SI_PTT_ENABLED=1` / `SI_LANG_TOGGLE_ENABLED=1` in
+  `code/.env` (both are 0 by default). If they are not wired,
+  leave them out; `bringup.sh` and `gpio_test` skip them instead
+  of waiting for presses that can never come. If they are wired,
+  wire PTT to GPIO23 and the toggle to GPIO24, each to the common
+  GND bus, and set the matching flag to 1 before the GPIO smoke
+  test in step 5.
   The common GND bus is fed from Pi GND pins 6, 9 and 14.
 - Expected output: continuity from each button to its GPIO pin and
   to ground, checked with a multimeter before power-on. Kill
@@ -210,9 +221,12 @@ before trusting code.
   leg), MOSFET drain, MOSFET source, GND bus. Button LED path:
   5V rail, button LED with its built-in resistor, MOSFET drain.
   See docs/GPIO_PIN_MAP.md, "Gate pull-downs", for why both
-  resistors are there. GPIO HIGH turns the LED on. All six MOSFET
-  gates are on GPIO 9-27, which start pull-down at boot, so the
-  LEDs do not flash at boot.
+  resistors are there. GPIO HIGH turns the LED on. Four of the six
+  MOSFET gates (GPIO13, 19, 20, 21) are in the GPIO 9-27 range
+  that starts pull-down at boot; COORD (GPIO5) and AGENT 1 (GPIO6)
+  are in the GPIO 0-8 range that starts pull-up, so their 10k
+  pull-downs are what keep those two LEDs off at boot, not the
+  boot pull direction.
 - Expected output: each LED lights only when its GPIO is driven
   HIGH (checked in step 5). No MOSFET warm to the touch. Measured
   status LED current 5 to 20 mA each (expected about 18.7 mA
@@ -226,7 +240,13 @@ before trusting code.
   dim, check the resistor value and that the MOSFET source is on
   GND and the drain is on the LED cathode. If an LED lights at
   boot before any software runs, check the 10k ohm gate pull-down
-  is actually fitted; a floating gate is the first suspect.
+  is actually fitted; a floating gate is the first suspect. This
+  matters most for COORD (GPIO5) and AGENT 1 (GPIO6): GPIO 0-8
+  start pull-up at boot, so those two gates are pulled UP, not
+  down, until the 10k pull-down holds them low. Only GPIO13, 19,
+  20 and 21 of the six LED gates are in the GPIO 9-27 range that
+  starts pull-down. Do not trust the boot pull direction to keep
+  any LED off; the 10k pull-down is what does that.
 
 ### 3.3 Grounds
 
@@ -277,9 +297,12 @@ Do this block after the blocks-demo checks pass, and only then.
 ### 4.3 3 second record and playback test
 
 - What to do: record 3 seconds at 16 kHz mono with
-  `arecord -D <mic> -f S16_LE -r 16000 -c 1 -d 3 test.wav`,
-  where `<mic>` is the USB mic card from step 4.1 (for example
-  `plughw:1,0`), then play it back with `aplay test.wav`.
+  `arecord -D default -f S16_LE -r 16000 -c 1 -d 3 test.wav`
+  (the same device `bringup.sh` uses; `default` is the PipeWire
+  source default once step 4.2 is done), then play it back with
+  `aplay test.wav`. If `default` records silence or HDMI audio,
+  use the USB mic card from step 4.1 instead
+  (`arecord -D plughw:1,0 ...`, card number from `arecord -l`).
   (Or `pw-record` 3 seconds and `pw-play` it back.)
 - Expected output: `test.wav` is about 96 kB, and playback is your
   own voice, clear, from the soundbar, not from HDMI.
@@ -293,12 +316,16 @@ Do this block after the blocks-demo checks pass, and only then.
 ## 5. GPIO smoke
 
 - What to do: with the bridge stopped, run
-  `bash code/deploy/bringup.sh` from `code/` (step d, GPIO). It
+  `bash code/deploy/bringup.sh` from the repo root (the folder
+  that holds `code/`; do not run it from inside `code/`). It
   lights each of the 6 LEDs one by one and asks you to confirm
-  each, then waits for green, red, PTT, language and kill presses
-  and confirms each pin reads right. Fallback if bringup.sh is
-  unavailable: `.venv/bin/python -m si_console.gpio_test` from
-  `code/`. It runs LEDs, then buttons, then a 10 second kill poll,
+  each, then waits for green, red and kill presses and confirms
+  each pin reads right. It waits for PTT and language presses
+  only when they are wired and enabled (`SI_PTT_ENABLED=1` /
+  `SI_LANG_TOGGLE_ENABLED=1`); otherwise it skips them, it does
+  not wait 60 seconds for a button that is not there. Fallback if
+  bringup.sh is unavailable: `.venv/bin/python -m
+  si_console.gpio_test` from `code/`. It runs LEDs, then buttons, then a 10 second kill poll,
   in order.
   `.venv/bin/python -m si_console.gpio_test presses` runs the
   100-press test (120 s timeout).
@@ -335,8 +362,10 @@ Do this block after the blocks-demo checks pass, and only then.
 
 - What to do: faster-whisper is NOT in `requirements.txt` on
   purpose. Install it in the venv after the bench test picks the
-  model: `pip install faster-whisper sounddevice soundfile numpy`
-  (plus `ffmpeg` and `libsndfile1` from apt). Pre-download the
+  model: `bash code/deploy/install_pi.sh --stt` (it pip-installs
+  faster-whisper into `code/.venv` and checks it imports). Do not
+  run bare `pip install`: on Bookworm that is the system pip and
+  it refuses to install outside a venv. Pre-download the
   base model before the demo so the first press is not a download:
   `python -c "from faster_whisper import WhisperModel;
   WhisperModel('base', device='cpu', compute_type='int8')"`.

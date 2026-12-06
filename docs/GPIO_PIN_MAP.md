@@ -75,14 +75,16 @@ Every MOSFET gate gets two resistors, one per channel, six of each:
 Reason: a MOSFET gate is high impedance, so with nothing driving it
 the gate floats and the LED state is undefined. The pull-down gives
 it a defined low state. The boot direction matters too: GPIO 9-27
-start pull-down and GPIO 0-8 start pull-up, so gates on GPIO 9-27
-are the safe choice, and that is the choice already made in
-`code/si_console/gpio_map.py`: all six LED gates are GPIO 5, 6, 13,
-19, 20 and 21, inside the 9-27 pull-down range. The 10k ohm
-pull-down is still fitted on every channel; the boot pull direction
-is a backup, not the mechanism the build relies on. Both resistors
-are listed as explicit rows in `bom/BOM_MINIMAL.csv`; the resistor
-kit may already cover them, so check the kit before ordering more.
+start pull-down and GPIO 0-8 start pull-up. Only four of the six
+LED gates (GPIO 13, 19, 20, 21) are in the 9-27 pull-down range;
+COORD (GPIO5) and AGENT 1 (GPIO6) are in the 0-8 pull-up range, so
+their gates are pulled UP at boot until the 10k pull-down holds
+them low. The 10k ohm pull-down is fitted on every channel and is
+the mechanism the build relies on to keep LEDs off at boot; the
+boot pull direction is a backup for four channels only, not for
+GPIO5 and GPIO6. Both resistors are listed as explicit rows in
+`bom/BOM_MINIMAL.csv`; the resistor kit may already cover them, so
+check the kit before ordering more.
 
 Per channel, the wiring order is: GPIO pin, 220 ohm series resistor,
 MOSFET gate, and from that same gate node a 10k ohm resistor to the
