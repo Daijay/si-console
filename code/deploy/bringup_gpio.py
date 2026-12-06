@@ -37,6 +37,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 # lazily, so this takes effect).
 os.environ["GPIOZERO_PIN_FACTORY"] = "lgpio"
 
+from si_console import config as _config  # noqa: E402
 from si_console.gpio_map import (  # noqa: E402
     BUTTON_LEDS,
     DEBOUNCE_SECONDS,
@@ -50,13 +51,27 @@ from si_console.gpio_map import (  # noqa: E402
 )
 
 # Buttons checked by --buttons, in the order the operator presses
-# them: (label, pin).
+# them: (label, pin, enabled). Green and red are always wired.
+# PTT and the language toggle are optional hardware: they are only
+# wired when SI_PTT_ENABLED=1 / SI_LANG_TOGGLE_ENABLED=1, and the
+# trimmed build leaves both off. Waiting 60 s for a press on a
+# button that is not wired is a hang, not a test, so an unwired
+# button is skipped, never waited on.
 BUTTON_CHECKS = [
-    ("green", GREEN_BUTTON),
-    ("red", RED_BUTTON),
-    ("PTT", PTT_BUTTON),
-    ("language", LANG_TOGGLE),
+    ("green", GREEN_BUTTON, True),
+    ("red", RED_BUTTON, True),
+    ("PTT", PTT_BUTTON, None),
+    ("language", LANG_TOGGLE, None),
 ]
+
+
+def _button_enabled(label: str) -> bool:
+    """True when this button is wired and enabled in .env."""
+    if label == "PTT":
+        return bool(_config.PTT_ENABLED)
+    if label == "language":
+        return bool(_config.LANG_TOGGLE_ENABLED)
+    return True
 
 
 def led_names() -> list[str]:
@@ -134,9 +149,15 @@ def run_leds(backend, input_fn=input, print_fn=print) -> bool:
 
 def run_buttons(backend, timeout: float = 60.0, simulate: bool = False,
                 print_fn=print) -> bool:
-    """Wait for each button press in turn; print pin and result."""
+    """Wait for each button press in turn; print pin and result.
+    Buttons that are not wired and enabled are skipped, not waited
+    on: a 60 s timeout per missing button would stall the bring-up
+    and then FAIL for hardware that was never installed."""
     ok = True
-    for label, pin in BUTTON_CHECKS:
+    for label, pin, _enabled in BUTTON_CHECKS:
+        if not _button_enabled(label):
+            print_fn(f"SKIP button {label}: pin {pin} not wired/enabled")
+            continue
         button = backend.make_button(pin, DEBOUNCE_SECONDS)
         try:
             if simulate:

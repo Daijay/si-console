@@ -99,6 +99,27 @@ def test_bringup_gpio_fake_buttons():
         assert pin in result.stdout, pin
 
 
+def test_bringup_gpio_skips_unwired_ptt_and_language(monkeypatch):
+    """Review fix: PTT and the language toggle are optional hardware.
+    When they are not enabled, --buttons must SKIP them, not wait
+    60 s each for a press on a button that was never wired."""
+    from si_console import config
+    from si_console.gpio_layer import FakeGPIO
+
+    monkeypatch.setattr(config, "PTT_ENABLED", False)
+    monkeypatch.setattr(config, "LANG_TOGGLE_ENABLED", False)
+    helper = _load_gpio_helper()
+    seen: list[str] = []
+    assert helper.run_buttons(
+        FakeGPIO(), timeout=0.5, simulate=True, print_fn=seen.append
+    ) is True
+    text = "\n".join(seen)
+    assert "SKIP button PTT" in text
+    assert "SKIP button language" in text
+    assert "PASS button green" in text
+    assert "PASS button red" in text
+
+
 def test_bringup_gpio_fake_kill():
     result = _run_gpio("--fake", "--kill")
     assert result.returncode == 0, result.stdout + result.stderr
