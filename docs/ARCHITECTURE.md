@@ -49,12 +49,11 @@ T3 small        : MiMo 2.6 Flash -> $0 code paths (voice_intents.py + prewritten
 Judge           : Jev 1.14 (typed decisions, ~100ms, not a worker)
 ```
 
-Each tier's primary is a different provider (DeepSeek / Qwen4 Max / Hy4 / MiMo),
-so no single API outage kills two primaries. Dual-role models (Hy4 T0/T2,
-DeepSeek T0/T2, GLM 5.4 T0/T2) appear only as backups or secondaries. GLM 5.4 is
-benchmarked (KingBench 4: 33.2, 7/19, top open model) and its API has come out
-finally, the earlier interim note
-is CLOSED and GLM 5.3 Flash is permanently culled. Operators can pin any T0
+Each tier's primary is a different provider, so no single API outage kills two 
+primaries. Dual-role models like Hy4 which is both T0/T2, appear only as backups
+or secondaries. GLM 5.4 is benchmarked (KingBench 4: 33.2, 7/19, top open model at the time) 
+and its API has come out finally, the earlier interim note
+is closed and GLM 5.3 Flash is permanently culled. Operators can pin any T0
 model per orchestrator pane and restrict each pane's T2 worker pool, see
 `docs/MODEL_TIERS.md` §"Configurable model selection". All placements are
 implemented in `code/si_console/models.py` and `router.py` as of 2026-11-24.
@@ -105,13 +104,13 @@ above yet. This list is for planning, it does not change the authoritative spec.
 | Spec requirement | Current skeleton | Gap |
 |---|---|---|
 | Explicit IDLE/RUNNING/AWAITING_APPROVAL/KILLED state machine | 2026-12-03: `state_machine.py` owns the four states and legal transitions, kill wins and only RESET leaves KILLED. `ui_snapshot` emits `machine_state`. | LEDs still render from `state.json` fields, not by calling `transition()`. Owner: Christopher. |
-| 120 s approval timeout treated as reject | 2026-11-28: the coordinator writes `approval_request.json` and polls the note. The bridge owns the 120 s clock and blocks `HUMAN_TIMEOUT`, green runs, red/timeout/kill never run | None for the gate. GPIO wiring is Step 2. Owner: Jayden. |
-| Hardware kill poll at 100 ms | 2026-11-30: `gpio_layer.py` polls the NC kill switch at 100 ms with 0.02 s debounce and calls `bridge.on_kill` only on a transition | Bench check still needed on the Pi. Owner: Jayden. |
+| 120 s approval timeout treated as reject | 2026-11-28: the coordinator writes `approval_request.json` and polls the note. The bridge owns the 120 s clock and blocks `HUMAN_TIMEOUT`, green runs, timeout never runs | None for the gate. GPIO wiring is Step 2. Owner: Jayden. |
+| Hardware kill poll at 100 ms | 2026-11-30: `gpio_layer.py` polls the NC kill switch at 100 ms with 0.02 s debounce and calls `bridge.on_kill` only on a transition | Owner: Jayden. |
 | Ctrl+K text intake | 2026-12-03: `intake.py` plus Ctrl+K box in `live.js`, posting only to `POST /api/ui/intake`. No approve/reject/kill route exists on the screens. | On-screen box is plain text, no rich editing. Owner: Jayden. |
-| Voice and language toggle hardware | 2026-12-02: off by default (`SI_PTT_ENABLED`, `SI_LANG_TOGGLE_ENABLED`, `SI_VOICE_ENABLED`), GPIO binds green, red and kill only | Deferred until an STT model is chosen on the bench. Not cancelled. |
-| Rules-only ROUTER -> tier (v1 FAST/THINK, accepted T0/T1/T2/T3 2026-11-25) | 2026-12-01: `router.py` rules with Jev tie-break and T0-T3 chains, `dispatch_worker` is in the fixed menu and `TOOLS`, tagged NEEDS APPROVAL, coordinator only. `tool_runtime.dispatch_worker` calls `router.dispatch()` after validation and green, and writes a worker note. Skill and tier are allowlisted, no model name or key can be passed. | Escalation and zero-path replies come back as results, not crashes, the coordinator treats them as a rejected round and escalates at the round limit. 2026-12-03: `tools/arena.py --dry` compares worker tiers without model calls and `/ui/worker.html` is a read-only worker screen. Owner: Christopher. |
-| Default-deny policy, allowlisted read-only tools auto-run | 2026-12-03: `DEFAULT_DENY=True` and `config.READ_ONLY_TOOLS`. A SAFE tool runs only if on the read-only allow list, a new tool is blocked until added deliberately. NEEDS APPROVAL still uses the gate. | Owner: Christopher. |
-| Injection guard tainting web/file content | 2026-12-03: `taint.py` registers hashes of text returned by `vault_read`, `read_portfolio`, `web_search` and `fetch_url`, `validate_tool_call` refuses tainted strings as tool arguments with `TAINTED_INPUT`. | Taint is per-process and exact-string, a paraphrase is not tracked. Owner: Christopher. |
+| Voice and language toggle hardware | 2026-12-02: off by default (`SI_PTT_ENABLED`, `SI_LANG_TOGGLE_ENABLED`, `SI_VOICE_ENABLED`), GPIO binds green, red and kill only | Deferred until a model is chosen on the bench. Not cancelled. |
+| Rules-only ROUTER -> tier (v1 FAST/THINK, accepted T0/T1/T2/T3 2026-11-25) | 2026-12-01: `router.py` rules with Jev tie-break and T0-T3 chains, `dispatch_worker` is in the fixed menu and `TOOLS`, tagged NEEDS APPROVAL, coordinator only. `tool_runtime.dispatch_worker` calls `router.dispatch()` after validation and green, and writes a worker note. Skill and tier are allowlisted, no model name or key can be passed. | Escalation and zero-path replies come back as results, not crashes, the coordinator treats them as a rejected round and escalates at the round limit. 2026-12-03: `tools/arena.py --dry` compares worker tiers without model calls and `/ui/worker.html` is a read-only worker screen. Owner: Christopher meeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee jedit. |
+| Default-deny policy, allowlisted read-only tools auto run | 2026-12-03: `DEFAULT_DENY=True` and `config.READ_ONLY_TOOLS`. A "safe" tool runs only if on the read only allow list, a new tool is blocked until added deliberately. NEEDS APPROVAL still uses the gate. | Owner: Christopher. |
+| Injection guard tainting content | 2026-12-03: `taint.py` registers hashes of text returned by `vault_read`, `read_portfolio`, `web_search` and `fetch_url`, `validate_tool_call` refuses tainted strings as tool arguments with `TAINTED_INPUT`. | Taint is per-process and exact-string, a paraphrase is not tracked. Owner: Christopher. |
 | Exact command shown on screen at approval time | 2026-11-28: request file carries `command`, both screens render it verbatim and HTML escaped (`ap-command`, `command-line`) | Done. Owner: Christopher. |
 | EXECUTE in own process group with timeout, VERIFY RESULT | 2026-12-03: `shell_run` uses `start_new_session` / `CREATE_NEW_PROCESS_GROUP`, a 60 s cap, and refuses non-zero exit, empty output and output over 200 lines. | No kill of the whole process group on timeout yet, `subprocess.run` kills the leader. Owner: Christopher. |
 | `escalate_to_human` action name | `_escalate()` writes a `*-escalate` note with status `blocked`, reason code `ROUND_LIMIT` | Fixed menu has no `escalate_to_human` action, escalation is internal only. Owner: Christopher. |
