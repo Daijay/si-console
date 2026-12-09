@@ -8,8 +8,6 @@ Status screen,Waveshare 7inch HDMI LCD (H) 1024x600 IPS B077PLVZCX,1,Amazon.ca,R
 Green button,uxcell 30mm momentary NO arcade button no light B07XYRD4LZ,1,Amazon.ca,Approve. 30mm mounting hole.
 Red button,uxcell 30mm momentary NO arcade button B07YJYDPZQ variant in red,1,Amazon.ca,Reject. Buy the red colour variant.
 Kill switch,DKARDU 22mm red mushroom latching 1NC B0C6QN7DL9,1,Amazon.ca,Must be latching and normally closed. Use the NC contacts.
-Status and button LEDs,green white blue yellow and button LEDs,0,NOT FITTED,No LEDs fitted. State is shown on the screens. LED GPIO pins left unconnected.
-LED resistors,150 ohm 100 ohm 220 ohm 1/4W,0,NOT FITTED,Only needed for LEDs. Omitted with the LEDs.
 Breadboard,MB-102 830 point,1,Amazon.ca,Prototype before soldering.
 Jumper wires,ELEGOO Dupont M-F M-M F-F,1,Amazon.ca,Wiring. Also replaces screw terminals on the breadboard.
 Perfboard,ELEGOO double sided prototype kit,1,Amazon.ca,Optional final board. Replaces the custom PCB.
