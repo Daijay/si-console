@@ -1,0 +1,2 @@
+# Small design images are stored as normal files here, not Git LFS
+*.png -filter -diff -merge text
