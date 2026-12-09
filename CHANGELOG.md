@@ -613,7 +613,7 @@ Dated log of decisions and revisions. Newest first.
 - Research, direction choice and full screen spec: `docs/UI_RESEARCH.md`, `docs/UI_SPEC.md`.
 - Static mockups with fake data for 33 states on both screens in EN and ZH: `code/dashboard/mockups/`; screenshots in `docs/images/ui/`.
 - `code/dashboard/strings.json`: added `ui_` screen strings; spoken sentences unchanged. Chinese not reviewed by a native speaker.
-- UI skills added under `.claude/skills/`.
+- UI skill files added for the screen design workflow.
 - Not wired to the console; no change under `code/si_console/`. Missing bridge work is listed in `docs/UI_SPEC.md` section 7.
 
 ## 2026-11-25, custom PCB
