@@ -5,6 +5,8 @@
 ## Files
 
 - `cover.png`: flagship, cropped from `views/isometric_original.png`
+- `cover_labeled.png`: the same console with every part labeled (flagship for the project page)
+- `labeled/`: three labeled views (angled, plan, underside)
 - `views/`: screenshots from Onshape (isometric, two plan views, side view)
 - `drafts/`: first Canva label drafts, to be replaced by the labeled version
 
