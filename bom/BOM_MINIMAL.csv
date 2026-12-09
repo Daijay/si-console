@@ -3,13 +3,11 @@ Raspberry Pi 5 8GB,RasTech starter kit B0D41MDVXW Pi5 8GB board,1,Amazon.ca,Fast
 Pi 5 power supply,27W 5.1V 5A USB-C GaN in the RasTech kit,1,Amazon.ca,Third party GaN. Check vcgencmd get_throttled returns 0x0 after boot. Official PSU is a spare if needed.
 Active cooler,Included in RasTech kit,1,Amazon.ca,Official style PWM cooler. No separate RobotShop order needed.
 Pi case,Included in RasTech kit,1,Amazon.ca,Optional. May be left off during bench check with the cobbler attached.
-microSD 128GB,SanDisk Extreme SDSQXAA-128G-GN6MN,1,TopSelect order,Main card. The 64GB card in the RasTech kit is blank and is a spare.
 Micro HDMI cables,2 included in RasTech kit,2,Amazon.ca,Replaces the Best Buy axGear adapters.
 Status screen,Waveshare 7inch HDMI LCD (H) 1024x600 IPS B077PLVZCX,1,Amazon.ca,Replaces the PiShop 5 inch screen which arrives too late. Standard HDMI monitor. No software change.
 Green button,uxcell 30mm momentary NO arcade button no light B07XYRD4LZ,1,Amazon.ca,Approve. 30mm mounting hole.
 Red button,uxcell 30mm momentary NO arcade button B07YJYDPZQ variant in red,1,Amazon.ca,Reject. Buy the red colour variant.
 Kill switch,DKARDU 22mm red mushroom latching 1NC B0C6QN7DL9,1,Amazon.ca,Must be latching and normally closed. Use the NC contacts.
-LED driver,IRLZ44N MOSFET or ULN2003AN,0,NOT FITTED,LEDs were not supplied. No driver needed. Re-add with SI_LEDS_ENABLED=1 if LEDs are fitted later.
 Status and button LEDs,green white blue yellow and button LEDs,0,NOT FITTED,No LEDs fitted. State is shown on the screens. LED GPIO pins left unconnected.
 LED resistors,150 ohm 100 ohm 220 ohm 1/4W,0,NOT FITTED,Only needed for LEDs. Omitted with the LEDs.
 Breadboard,MB-102 830 point,1,Amazon.ca,Prototype before soldering.
