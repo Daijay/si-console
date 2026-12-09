@@ -51,8 +51,8 @@ Judge           : Jev 1.14 (typed decisions; ~100ms; not a worker)
 
 Each tier's primary is a different provider (DeepSeek / Qwen4 Max / Hy4 / MiMo),
 so no single API outage kills two primaries. Dual-role models (Hy4 T0/T2,
-DeepSeek T0/T2, GLM 5.4 T0/T2) appear only as backups or secondaries. GLM 5.4 is
-benchmarked (KingBench 4: 33.2, 7/19, top open model); the earlier interim note
+DeepSeek T0/T2, GLM 5.4 T0/T2) appear only as backups or secondaries. GLM 5.4 
+API has come out finally; the earlier interim note
 is CLOSED and GLM 5.3 Flash is permanently culled. Operators can pin any T0
 model per orchestrator pane and restrict each pane's T2 worker pool — see
 `docs/MODEL_TIERS.md` §"Configurable model selection". All placements are
@@ -68,9 +68,7 @@ Obsidian-compatible markdown vault is the source of truth for tasks (one note pe
 
 ## PROVIDERS
 
-v1 runtime is DeepSeek only (flash + pro) plus web search. Claude is NOT on
-the critical path and is never called from the booth build. Booth assumes no
-Claude access and possibly no internet. The accepted 2026-11-25 roster adds
+v1 runtime is DeepSeek only (flash + pro) plus web search. The accepted 2026-11-25 roster adds
 Qwen4 Max, GLM 5.4, Hy4, MiMo 2.6 Flash as planned workers and Jev 1.14 as a
 judge (typed decisions, ~100ms — winner pick, tab promotion, ambiguous routing;
 GUARD retains final authority over physical actions). Jev is not a worker and
@@ -104,7 +102,7 @@ above. This list is for planning. It does not change the authoritative spec.
 
 | Spec requirement | Current skeleton | Gap |
 |---|---|---|
-| Explicit IDLE/RUNNING/AWAITING_APPROVAL/KILLED state machine | 2026-12-03: `state_machine.py` owns the four states and legal transitions; kill wins and only RESET leaves KILLED. `ui_snapshot` emits `machine_state`. | LEDs still render from `state.json` fields, not by calling `transition()`. Owner: Christopher. |
+| Explicit IDLE/RUNNING/AWAITING_APPROVAL/KILLED state machine | 2026-12-03: `state_machine.py` owns the four states and transitions; kill wins and only RESET leaves KILLED. `ui_snapshot` emits `machine_state`. | LEDs still render from `state.json` fields, not by calling `transition()`. Owner: Christopher. |
 | 120 s approval timeout treated as reject | 2026-11-28: the coordinator writes `approval_request.json` and polls the note; the bridge owns the 120 s clock and blocks `HUMAN_TIMEOUT`; green runs, red/timeout/kill never run | None for the gate. GPIO wiring is Step 2. Owner: Jayden. |
 | Hardware kill poll at 100 ms | 2026-11-30: `gpio_layer.py` polls the NC kill switch at 100 ms with 0.02 s debounce and calls `bridge.on_kill` only on a transition | Bench check still needed on the Pi. Owner: Jayden. |
 | Ctrl+K text intake | 2026-12-03: `intake.py` plus Ctrl+K box in `live.js`, posting only to `POST /api/ui/intake`. No approve/reject/kill route exists on the screens. | On-screen box is plain text, no rich editing. Owner: Jayden. |
