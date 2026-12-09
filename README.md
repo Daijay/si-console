@@ -1,6 +1,6 @@
 # SI Console
 
-SI Console stands for Super Intelligence Console. It is a physical console that allows agentic orchestration. There is a push to talk mic, an English/Chinese toggle, LEDs, a 5 inch status screen and a monitor dashboard. This hardware project showcases the physical process of agentic orchestration, not just something that lives in your computer.
+SI Console stands for Super Intelligence Console. It is a physical console optimized agentic orchestration. There is a push to talk mic, a language toggle, LEDs, a 5 inch status screen and a monitor dashboard. This hardware project showcases the physical process of agentic orchestration, being something physical, not just something that lives in your computer.
 
 ![Hero render](docs/images/render_hero_R5.png)
 
@@ -8,7 +8,7 @@ SI Console stands for Super Intelligence Console. It is a physical console that 
 Press and hold the push to talk button and speak. The agents work, the LEDs show which agent is active, and the 5 inch screen shows status. Risky actions wait for you to press the green button. The red button rejects. The kill switch freezes everything. The toggle switches between English and Chinese.
 
 ## Why I made it
-I wanted agents that can't just run wild. Most AI agents live in a window on your computer, and if something goes wrong, the same software that's running away has to be the thing that stops it. A software approve button has that problem. If the agent or a prompt injection controls the software, it can press the button itself. So I put approval on a real button on its own wire. Nothing in the software can press it. The kill switch is a latching switch on its own pin, and the orchestrator stops everything when it is flipped. Right now that stop is read by software, so I want to wire it in series with the green button so approval is physically impossible while the kill switch is engaged. It also makes the demo physical, because a visitor can press the big green button themselves. For low-risk actions like read-only searches, I plan to add approve on the touchscreen, so risky things need the real button and safe things stay fast. This is my first hardware project.
+Both of us have worked using a bajillion harnesses, claude, qwen, kimi, opencode, freebuff, orca, antigravity, but none of them really gave us what we wanted, a full dashboard for agents with the hardware optimized for it. So we built SI Console. 
 
 ## Design
 ![Exploded view](docs/images/render_exploded_R5.png)
@@ -30,11 +30,11 @@ I wanted agents that can't just run wild. Most AI agents live in a window on you
 
 ## Team
 - Jayden: system, hardware, CAD, integration
-- Christopher: software architecture and agent orchestration
+- Christopher: software architecture, agentic orchestration/organization
 
 ## How I used AI
 I came up with the idea and made the main decisions: the hardware, the open-frame design, and what to cut or add to stay on budget. I used AI for brainstorming, looking up part specs and prices, and Claude Code to generate first versions of the CAD scripts, wiring diagram, code and tests. I then reviewed what came out and decided what to change, keep or throw away. For example, I scrapped the boxed case because it hid the electronics.
 
 ## What's next
-Christopher and I are each logging 5 to 6 hours a day while balancing IB. The plan is to get the design approved, order the parts, and finish the build by December 8, then take it to Maker Faire Shenzhen on December 11 to 14. We both want to travel there, show the project, and see Shenzhen. My biggest worry is running out of time to submit, especially waiting on design approval and parts shipping before the build.
+We have assembled the project and now need tickets to SZ! 
 
